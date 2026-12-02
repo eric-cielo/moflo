@@ -71,7 +71,7 @@
     "lru-cache": "^11.5.3",
     "onnxruntime-node": "^1.27.0",
     "semver": "^7.8.6",
-    "tar": "^7.5.23",
+    "tar": "^8.0.2",
     "valibot": "^1.5.0"
   },
   "peerDependencies": {
