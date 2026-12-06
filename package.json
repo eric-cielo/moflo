@@ -67,12 +67,12 @@
   "dependencies": {
     "@anush008/tokenizers": "^0.6.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "js-yaml": "^5.5.0",
-    "lru-cache": "^11.5.3",
+    "js-yaml": "^5.5.1",
+    "lru-cache": "^11.5.4",
     "onnxruntime-node": "^1.27.0",
     "semver": "^7.8.6",
-    "tar": "^7.5.23",
-    "valibot": "^1.5.0"
+    "tar": "^8.1.4",
+    "valibot": "^1.6.0"
   },
   "peerDependencies": {
     "imapflow": "^1.0.0",
@@ -92,19 +92,20 @@
     "protobufjs": ">=7.5.5",
     "adm-zip": ">=0.6.0",
     "fast-uri": ">=4.2.3",
-    "ip-address": ">=10.7.4"
+    "ip-address": ">=10.7.4",
+    "cross-spawn": ">=7.1.2"
   },
   "devDependencies": {
-    "@types/node": "^24.19.2",
-    "@typescript-eslint/eslint-plugin": "^8.73.0",
-    "@typescript-eslint/parser": "^8.73.0",
-    "eslint": "^10.15.0",
-    "glob": "^14.0.6",
+    "@types/node": "^24.19.4",
+    "@typescript-eslint/eslint-plugin": "^8.74.0",
+    "@typescript-eslint/parser": "^8.74.0",
+    "eslint": "^10.16.0",
+    "glob": "^15.0.2",
     "moflo": "^4.13.8",
     "tsx": "^4.23.15",
-    "typescript": "^5.9.3",
-    "vite": "^8.3.8",
-    "vitest": "^5.1.0"
+    "typescript": "^6.0.3",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
   },
   "engines": {
     "node": ">=22.0.0"
