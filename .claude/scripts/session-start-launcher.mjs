@@ -1771,6 +1771,16 @@ try {
             settingsChanges.push('removed legacy attribution block');
           }
         }
+        // #1537 — legacy `Read(*)`/`Edit(*)`/… allow rules → bare tool names
+        // (the generator fix alone only reaches fresh installs). Same `typeof`
+        // guard: an older installed moflo without the export no-ops.
+        if (typeof mod.normalizeLegacyFileToolRules === 'function') {
+          const rewritten = mod.normalizeLegacyFileToolRules(settings);
+          if (Array.isArray(rewritten) && rewritten.length > 0) {
+            dirty = true;
+            settingsChanges.push(`rewrote ${plural(rewritten.length, 'legacy file-tool permission rule')}`);
+          }
+        }
       }
     } catch (err) {
       emitWarning(`hook-wiring repair skipped (${errMessage(err)})`);

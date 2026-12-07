@@ -32,7 +32,7 @@ import {
   computeHookBlockDrift,
   isHookBlockLocked,
 } from '../services/hook-block-hash.js';
-import { rewriteIncorrectHookWiring, removeLegacyAttribution } from '../services/hook-wiring.js';
+import { normalizeLegacyFileToolRules, rewriteIncorrectHookWiring, removeLegacyAttribution } from '../services/hook-wiring.js';
 
 export { discoverTestDirs };
 
@@ -339,6 +339,8 @@ function generateHooks(root: string, force?: boolean, _answers?: MofloInitAnswer
   // agent's instructions, so leaving it keeps moflo's trailer on the consumer's
   // commits regardless of what the generator now emits.
   const strippedAttribution = removeLegacyAttribution(existing);
+  // #1537 — legacy `Read(*)`/`Edit(*)`/… allow rules → bare tool names.
+  const normalizedFileRules = normalizeLegacyFileToolRules(existing).length > 0;
 
   // Ensure statusLine + permissions/env scaffold is present — mirrors the
   // existing moflo-init.ts UX but no longer overwrites user values that are
@@ -355,7 +357,7 @@ function generateHooks(root: string, force?: boolean, _answers?: MofloInitAnswer
   }
 
   const dirty = rewroteCommands > 0 || added > 0 || removed > 0 || scaffoldAdded.length > 0
-    || strippedAttribution;
+    || strippedAttribution || normalizedFileRules;
   if (!dirty) {
     return { name: '.claude/settings.json', status: 'skipped', detail: 'already at canonical reference' };
   }
@@ -371,6 +373,7 @@ function generateHooks(root: string, force?: boolean, _answers?: MofloInitAnswer
   if (rewroteCommands > 0) parts.push(`↻${rewroteCommands} rewrites`);
   if (scaffoldAdded.length > 0) parts.push(`+scaffold (${scaffoldAdded.join(',')})`);
   if (strippedAttribution) parts.push('-attribution (#1398)');
+  if (normalizedFileRules) parts.push('↻file-tool rules (#1537)');
   return { name: '.claude/settings.json', status: 'updated', detail: parts.join(', ') };
 }
 

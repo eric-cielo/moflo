@@ -296,12 +296,12 @@
   "permissions": {
     "allow": [
       "Bash(*)",
-      "Read(*)",
-      "Edit(*)",
-      "Write(*)",
+      "Read",
+      "Edit",
+      "Write",
       "MultiEdit(*)",
-      "Glob(*)",
-      "Grep(*)",
+      "Glob",
+      "Grep",
       "mcp__moflo"
     ],
     "deny": [

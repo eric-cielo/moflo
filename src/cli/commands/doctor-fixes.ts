@@ -11,7 +11,7 @@ import { basename, dirname, isAbsolute, join, parse, relative, resolve } from 'p
 import { output } from '../output.js';
 import { errorDetail } from '../shared/utils/error-detail.js';
 import { atomicWriteFileSync } from '../shared/utils/atomic-file-write.js';
-import { repairHookWiring } from '../services/hook-wiring.js';
+import { normalizeLegacyFileToolRules, repairHookWiring } from '../services/hook-wiring.js';
 import { findProjectDaemonPids, getDaemonLockHolder } from '../services/daemon-lock.js';
 import { findProjectRoot, hasMofloStateMarker, resolveStateRoot } from '../services/project-root.js';
 import { legacyMemoryDbPath, legacyMemoryDbBakPath, memoryDbPath, mofloDir } from '../services/moflo-paths.js';
@@ -1086,6 +1086,23 @@ export async function autoFixCheck(check: HealthCheck): Promise<boolean> {
         return true;
       } catch (e) {
         output.writeln(output.warning(`  MCP permission repair failed: ${errorDetail(e)}`));
+        return false;
+      }
+    },
+    // #1537 — rewrite legacy `Read(*)`/`Edit(*)`/… allow rules to bare tool
+    // names. Same function the session-start launcher runs.
+    'File Tool Permissions': async () => {
+      const settingsPath = join(process.cwd(), '.claude', 'settings.json');
+      if (!existsSync(settingsPath)) return false;
+      try {
+        const settings = JSON.parse(readFileSync(settingsPath, 'utf8')) as Record<string, unknown>;
+        const rewritten = normalizeLegacyFileToolRules(settings);
+        if (rewritten.length === 0) return true;
+        atomicWriteFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n');
+        output.writeln(output.dim(`  Rewrote ${rewritten.join(', ')} to bare tool names.`));
+        return true;
+      } catch (e) {
+        output.writeln(output.warning(`  File-tool permission repair failed: ${errorDetail(e)}`));
         return false;
       }
     },

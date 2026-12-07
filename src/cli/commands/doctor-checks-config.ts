@@ -28,6 +28,7 @@ import {
 import { probeDbIntegrity } from '../services/memory-db-integrity-repair.js';
 import { CLI_CONFIG_CANDIDATES, CLI_CONFIG_YAML_CANDIDATES } from '../config/cli-config-store.js';
 import { findProjectRoot, resolveStateRoot } from '../services/project-root.js';
+import { findLegacyFileToolRules } from '../services/hook-wiring.js';
 import { errorDetail } from '../shared/utils/error-detail.js';
 import type { HealthCheck } from './doctor-types.js';
 
@@ -143,6 +144,42 @@ export async function checkMcpToolPermissions(cwd: string = process.cwd()): Prom
   }
 
   return { name, status: 'pass', message: 'moflo MCP tools auto-approved (no malformed rule)' };
+}
+
+/**
+ * #1537 — legacy `Read(*)`/`Edit(*)`/`Write(*)`/`Glob(*)`/`Grep(*)` allow rules
+ * the generator used to write (see `normalizeLegacyFileToolRules`). The
+ * session-start launcher normally heals these; this is the standing detector
+ * for an install where that has not happened yet.
+ *
+ * Status semantics:
+ *   - pass — no `.claude/settings.json`, unreadable JSON (owned by Status Line),
+ *     or no legacy `Tool(*)` file-tool rule.
+ *   - warn — one or more `Tool(*)` file-tool rules present. Auto-fixable.
+ */
+export async function checkFileToolPermissions(cwd: string = process.cwd()): Promise<HealthCheck> {
+  const name = 'File Tool Permissions';
+  const settingsPath = join(cwd, '.claude', 'settings.json');
+  if (!existsSync(settingsPath)) {
+    return { name, status: 'pass', message: 'No .claude/settings.json (nothing to verify)' };
+  }
+  let stale: string[];
+  try {
+    stale = findLegacyFileToolRules(JSON.parse(readFileSync(settingsPath, 'utf8')));
+  } catch {
+    return { name, status: 'pass', message: 'settings.json unreadable (reported by Status Line)' };
+  }
+  if (stale.length > 0) {
+    return {
+      name,
+      status: 'warn',
+      message:
+        `Legacy file-tool permission rule(s): ${stale.join(', ')} — Claude Code now scopes \`Tool(*)\` ` +
+        `to the working directories and warns at every launch. Use the bare tool name.`,
+      fix: 'flo healer --fix -c file-permissions',
+    };
+  }
+  return { name, status: 'pass', message: 'File-tool permission rules use bare tool names' };
 }
 
 // Delegates to daemon-lock module for proper PID + command-line verification
