@@ -57,6 +57,62 @@ export function removeLegacyAttribution(settings: Record<string, unknown>): bool
   return changed;
 }
 
+/**
+ * #1537 — file-tool allow rules moflo's generator used to write as `Tool(*)`.
+ *
+ * Older Claude Code read `Read(*)` as the bare `Read`, so these meant "every
+ * path". Current Claude Code reads the `(*)` as "working directories only" and
+ * warns about each one at every launch — and for Edit/Write it silently narrows
+ * the permission. The bare tool name is the form these rules always intended.
+ *
+ * Exact strings only: a scoped rule like `Read(./src/**)` is a deliberate
+ * consumer choice, and `Bash(*)` / `MultiEdit(*)` are not affected.
+ */
+const LEGACY_FILE_TOOL_RULES: ReadonlyMap<string, string> = new Map([
+  ['Read(*)', 'Read'], ['Edit(*)', 'Edit'], ['Write(*)', 'Write'], ['Glob(*)', 'Glob'], ['Grep(*)', 'Grep'],
+]);
+
+function allowList(settings: unknown): unknown[] | null {
+  if (!settings || typeof settings !== 'object') return null;
+  const perms = (settings as Record<string, unknown>).permissions as Record<string, unknown> | undefined;
+  if (!perms || typeof perms !== 'object' || Array.isArray(perms)) return null;
+  return Array.isArray(perms.allow) ? perms.allow : null;
+}
+
+/** The legacy `Tool(*)` file-tool rules present in `permissions.allow`. */
+export function findLegacyFileToolRules(settings: Record<string, unknown>): string[] {
+  const allow = allowList(settings);
+  if (!allow) return [];
+  return allow.filter((r): r is string => typeof r === 'string' && LEGACY_FILE_TOOL_RULES.has(r));
+}
+
+/**
+ * Rewrite legacy `Tool(*)` file-tool rules to the bare tool name, in place.
+ * Keeps rule order; a rewritten rule is dropped when its bare name is already
+ * in the list. Every other entry — including unrelated duplicates — is left
+ * exactly as the consumer wrote it. Shared by the session-start launcher, the
+ * `flo init` upgrade merge and `flo healer --fix`.
+ *
+ * @returns the legacy rules that were rewritten (empty when nothing changed,
+ *          so callers can skip the settings.json write).
+ */
+export function normalizeLegacyFileToolRules(settings: Record<string, unknown>): string[] {
+  const legacy = findLegacyFileToolRules(settings);
+  if (legacy.length === 0) return [];
+  const allow = allowList(settings)!;
+  const present = new Set(allow);
+  const next: unknown[] = [];
+  for (const rule of allow) {
+    const bare = typeof rule === 'string' ? LEGACY_FILE_TOOL_RULES.get(rule) : undefined;
+    if (bare === undefined) { next.push(rule); continue; }
+    if (present.has(bare)) continue;
+    present.add(bare);
+    next.push(bare);
+  }
+  (settings.permissions as Record<string, unknown>).allow = next;
+  return legacy;
+}
+
 interface HookEntryMapping {
   event: string;
   matcher: string;

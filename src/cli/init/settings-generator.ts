@@ -26,12 +26,14 @@ export function generateSettings(options: InitOptions): object {
   settings.permissions = {
     allow: [
       'Bash(*)',
-      'Read(*)',
-      'Edit(*)',
-      'Write(*)',
+      // Bare names, not `Tool(*)` — Claude Code now scopes `(*)` to the working
+      // directories and warns at launch (#1537, see normalizeLegacyFileToolRules).
+      'Read',
+      'Edit',
+      'Write',
       'MultiEdit(*)',
-      'Glob(*)',
-      'Grep(*)',
+      'Glob',
+      'Grep',
       // Approve every moflo MCP tool. Claude Code does NOT support wildcards in
       // MCP permission rules — the bare `mcp__<server>` prefix is the canonical
       // "all tools from this server" form. The prior `mcp__moflo__:*` matched no

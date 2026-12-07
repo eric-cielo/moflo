@@ -43,6 +43,7 @@ import {
   checkDaemonWriteRouting,
   checkMcpServers,
   checkMcpToolPermissions,
+  checkFileToolPermissions,
   checkMemoryDatabase,
   checkMemoryDbIntegrity,
   checkMemoryFirstGate,
@@ -88,6 +89,8 @@ export const allChecks: CheckFn[] = [
   // .claude/settings.json (the `mcp__moflo__:*` wildcard that Claude Code can't
   // match, so every moflo MCP call prompts). Cheap: one settings.json read.
   checkMcpToolPermissions,
+  // Legacy `Read(*)`/`Edit(*)`/… rules Claude Code now warns about at launch.
+  checkFileToolPermissions,
   checkDaemonStatus,
   checkDaemonVersionSkew,
   checkDaemonIdentity,
@@ -200,6 +203,8 @@ export const componentMap: Record<string, CheckFn> = {
   'mcp-permissions': checkMcpToolPermissions,
   'mcp-perms': checkMcpToolPermissions,
   'mcp-tool-permissions': checkMcpToolPermissions,
+  'file-permissions': checkFileToolPermissions,
+  'file-tool-permissions': checkFileToolPermissions,
   'disk': checkDiskSpace,
   'typescript': checkBuildTools,
   'tests': checkTestDirs,

@@ -254,6 +254,38 @@ describe('session-start-launcher — visible mutation reporter (#716)', () => {
     expect(lines.some((l) => l.startsWith('moflo: updated .claude/settings.json'))).toBe(false);
   });
 
+  // #1537 — upgraded consumers carry `Read(*)`/`Edit(*)`/… from an older
+  // `flo init`; the launcher must rewrite them via the staged hook-wiring.js
+  // (zero-import module, so it stages alone).
+  it('rewrites legacy Tool(*) file-tool allow rules to bare names (#1537)', () => {
+    const rel = 'dist/src/cli/services/hook-wiring.js';
+    mkdirSync(join(root, 'dist/src/cli/services'), { recursive: true });
+    copyFileSync(resolve(REPO_ROOT, rel), join(root, rel));
+    const claudeDir = join(root, '.claude');
+    mkdirSync(claudeDir, { recursive: true });
+    const settingsPath = join(claudeDir, 'settings.json');
+    writeFileSync(
+      settingsPath,
+      JSON.stringify({
+        permissions: {
+          allow: ['Bash(*)', 'Read(*)', 'Edit(*)', 'Write(*)', 'MultiEdit(*)', 'Glob(*)', 'Grep(*)', 'Read(./src/**)', 'mcp__moflo'],
+          deny: ['Read(./.env)'],
+        },
+      }, null, 2),
+    );
+
+    const first = mutationLines(runLauncher(root).stdout);
+    expect(first.find((l) => l.startsWith('moflo: updated .claude/settings.json')))
+      .toContain('rewrote 5 legacy file-tool permission rules');
+    const perms = JSON.parse(readFileSync(settingsPath, 'utf-8')).permissions;
+    expect(perms.allow).toEqual(['Bash(*)', 'Read', 'Edit', 'Write', 'MultiEdit(*)', 'Glob', 'Grep', 'Read(./src/**)', 'mcp__moflo']);
+    expect(perms.deny).toEqual(['Read(./.env)']);
+
+    // Second session: nothing left to rewrite.
+    const second = mutationLines(runLauncher(root).stdout);
+    expect(second.some((l) => l.includes('legacy file-tool permission'))).toBe(false);
+  });
+
   it('every emitted line matches the `moflo: <action> (<details>?)` format', () => {
     // Trigger several mutations at once to assert the format invariant.
     mkdirSync(join(root, '.swarm'), { recursive: true });
