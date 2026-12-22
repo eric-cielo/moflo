@@ -84,24 +84,26 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
 
-      # Cache the fastembed model (~90 MB) across runs. Key includes the
-      # lockfile hash so bumping fastembed invalidates automatically, and the
-      # model name so swapping models never reuses a stale vector space. No
+      # Cache the fastembed model (~90 MB) across runs. Keyed on the in-tree
+      # model loader, exactly as the smoke workflows are, so this job reuses
+      # the copy their push-to-main runs save. The key includes the model
+      # name so swapping models never reuses a stale vector space. No
       # restore-keys — partial prefix matches could restore the wrong model's
       # binary blobs on a future model swap. A full miss is one ~90 MB
       # download, exactly what the cache exists to amortize.
       # See ADR-EMB-001 and epic #527.
       # continue-on-error: a cache is a pure speed optimization, so neither the
-      # restore phase nor the post-step save may fail CI. A transient
+      # restore nor the save further down may fail CI. A transient
       # cache-service error on restore must fall through to a cold ~90 MB
       # download, not turn a green run red (cf. release-smoke run 26378035867,
       # where an unguarded restore killed a Windows leg before any code ran).
-      - name: Cache fastembed model
+      - name: Restore fastembed model
+        id: cache-fastembed
         continue-on-error: true
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: ~/.cache/fastembed
-          key: fastembed-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-fast-all-MiniLM-L6-v2
+          key: fastembed-${{ runner.os }}-${{ hashFiles('src/cli/embeddings/fastembed-inline/**/*.ts') }}-fast-all-MiniLM-L6-v2
 
       - name: Install dependencies
         run: npm ci --legacy-peer-deps
@@ -118,6 +120,22 @@ jobs:
 
       - name: Build all packages (tests import compiled output)
         run: npm run build
+
+      # A cold cache makes every job download the model at once, and Hugging
+      # Face rate-limits some of them. Wait that out here, not inside the tests.
+      - name: Ensure embedding model is downloaded
+        timeout-minutes: 8
+        run: node scripts/ci-warm-embedding-model.mjs
+
+      # Straight after the download, and only if it succeeded: saving after a
+      # failure would pin an empty cache to this key for every later run.
+      - name: Save fastembed model
+        if: steps.cache-fastembed.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/fastembed
+          key: ${{ steps.cache-fastembed.outputs.cache-primary-key }}
 
       - name: Run tests
         # Uses scripts/test-runner.mjs: parallel pass + sequential isolation pass.
