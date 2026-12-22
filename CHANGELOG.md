@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — hive-mind reviews by real agents
+
+- **`hive-mind_review`** has three independent agents judge the same work, each with a different job.
+  moflo reads each result from the agent's own report, so the main session cannot answer for them.
+- **Every finding is kept** until it is proven or disproven, even if one judge reported it. A missing or
+  unreadable result makes the review incomplete, never a pass.
+- **`kind: "choice"`** lets the judges vote between options that cannot be proven, and reports each dissent.
+- **`/fl -h` uses it**, instead of the main session casting every vote.
+- **`npm run test:real-agent`** now runs real agents through swarm and hive-mind, including `/fl -s` and
+  `/fl -h` in a fresh install, and checks that a run where no agent works does not count as success.
+
+### Changed — hive-mind votes are checked
+
+- **Only registered workers can vote.** Any name was accepted before, and one vote passed a proposal when
+  no hive existed. Both are now errors.
+- **Voting rules work:** `majority`, `two-thirds` and `unanimous`. `byzantine`, `raft`, `gossip`, `crdt` and
+  `quorum` are still accepted and apply `majority`, which is all they ever did. A proposal that can no
+  longer meet its rule ends as `no-decision`.
+
 ### Changed — moflo no longer turns on Claude Code's agent teams
 
 Agent teams are experimental, off by default in Claude Code, and not used by any moflo feature. While

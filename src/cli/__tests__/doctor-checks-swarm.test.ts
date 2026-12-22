@@ -10,6 +10,7 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  probeUnknownVoter,
   checkSwarmFunctional,
   checkHiveMindFunctional,
   _probeHiveMemoryGetForTest,
@@ -268,5 +269,23 @@ describe('doctor-checks-swarm', () => {
       expect(shared).toMatch(/findModule|toImportUrl/);
       expect((shared.match(/process\.cwd\(\)/g) ?? []).length).toBe(0);
     });
+  });
+});
+
+describe('hive-mind healer check: invented voters', () => {
+  const probe = async (voteResult: Record<string, unknown>) => {
+    const details: FunctionalCheckDetail[] = [];
+    const handler = async (input: Record<string, unknown>) => (input.action === 'propose' ? { proposalId: 'p1' } : voteResult);
+    await probeUnknownVoter([{ name: 'hive-mind_consensus', handler } as ToolHandler], details);
+    return details.map((d) => d.status);
+  };
+
+  it('fails when the vote is counted, or refused for some other reason', async () => {
+    expect(await probe({ votesFor: 1, status: 'pending' })).toEqual(['fail']);
+    expect(await probe({ error: 'Proposal not found' })).toEqual(['fail']);
+  });
+
+  it('passes when the voter is refused', async () => {
+    expect(await probe({ error: 'its vote was not counted' })).toEqual(['pass']);
   });
 });

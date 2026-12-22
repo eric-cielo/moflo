@@ -33,6 +33,18 @@ export interface LiveAgent {
   /** Latest start: a resumed agent starts again under the same id. */
   startedAt: string;
   finishedAt: string | null;
+  /** When it first started, which a resume does not change. */
+  firstStartedAt: string;
+  /** What it answered to each `hive-mind_review`, in its own words. */
+  answers: AgentAnswer[];
+}
+
+export interface AgentAnswer {
+  reviewId: string;
+  job: string;
+  body: string;
+  /** When the agent stopped; the same for every block in one report. */
+  at: string;
 }
 
 export interface LiveAgentSummary {
@@ -48,6 +60,12 @@ function lastActivityMs(startedAt: number, transcriptPath: unknown): number {
   } catch {
     return startedAt;
   }
+}
+
+function parseAnswers(value: unknown): AgentAnswer[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((a): a is AgentAnswer =>
+    typeof a?.reviewId === 'string' && typeof a.job === 'string' && typeof a.body === 'string' && typeof a.at === 'string');
 }
 
 function parseAgent(raw: string, now: number): LiveAgent | null {
@@ -69,6 +87,8 @@ function parseAgent(raw: string, now: number): LiveAgent | null {
     status,
     startedAt: record.startedAt,
     finishedAt,
+    firstStartedAt: typeof record.firstStartedAt === 'string' ? record.firstStartedAt : record.startedAt,
+    answers: parseAnswers(record.answers),
   };
 }
 

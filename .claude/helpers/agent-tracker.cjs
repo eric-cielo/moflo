@@ -8,6 +8,9 @@
  *
  * Read by `src/cli/services/live-agents.ts`; the two must agree on the record
  * shape. Never blocks an agent: any failure exits 0 and writes no stdout.
+ *
+ * When an agent answers a `hive-mind_review`, its answer is kept too, so the
+ * result comes from the agent itself and not from whoever launched it.
  */
 'use strict';
 
@@ -17,6 +20,9 @@ const path = require('path');
 const RETENTION_MS = 24 * 60 * 60 * 1000;
 const CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
 const SAFE_ID = /^[\w-]{1,128}$/;
+const REVIEW_START = /<moflo-review id="([\w-]{1,128})" job="([\w-]{1,64})">/g;
+const REVIEW_END = '</moflo-review>';
+const MAX_ANSWER_CHARS = 64 * 1024;
 
 function liveAgentsDir() {
   // Git Bash on Windows can pass /c/... where Node needs C:/...
@@ -61,6 +67,62 @@ function agentTranscriptPath(input) {
   return path.join(input.transcript_path.replace(/\.jsonl$/, ''), 'subagents', `agent-${input.agent_id}.jsonl`);
 }
 
+/**
+ * Every review block in `text`. A block runs to the last closing tag before the
+ * next block opens, so an answer that quotes the tag is not cut short. Without a
+ * closing tag it runs to the end, so the answer is kept for someone to read.
+ */
+function findAnswers(text, now) {
+  const starts = [...String(text).matchAll(REVIEW_START)];
+  return starts.map((start, i) => {
+    const rest = text.slice(start.index + start[0].length, starts[i + 1] ? starts[i + 1].index : undefined);
+    const end = rest.lastIndexOf(REVIEW_END);
+    const body = (end < 0 ? rest : rest.slice(0, end)).slice(0, MAX_ANSWER_CHARS);
+    return { reviewId: start[1], job: start[2], body, at: new Date(now).toISOString() };
+  });
+}
+
+/** Only then is a transcript worth reading: it can be large, and this runs for every agent. */
+function hasRecentReview(dir, now) {
+  const reviews = path.join(path.dirname(dir), 'reviews');
+  try {
+    return fs.readdirSync(reviews).some((name) => now - fs.statSync(path.join(reviews, name)).mtimeMs < RETENTION_MS);
+  } catch {
+    return false; // no review was ever opened here
+  }
+}
+
+/** Some agents hand their report back through a tool, not as their last message. */
+function answersFromTranscript(transcriptPath, now) {
+  let answers = [];
+  for (const line of fs.readFileSync(transcriptPath, 'utf8').split('\n')) {
+    if (!line.includes('moflo-review')) continue;
+    let entry;
+    try { entry = JSON.parse(line); } catch { continue; }
+    const content = entry && entry.type === 'assistant' && entry.message && entry.message.content;
+    for (const part of Array.isArray(content) ? content : []) {
+      // A prompt passed on to another agent is not this agent's answer.
+      if (part.type === 'tool_use' && /^(Agent|Task)$/.test(part.name)) continue;
+      const texts = part.type === 'text' ? [part.text] : part.type === 'tool_use' ? Object.values(part.input || {}) : [];
+      for (const text of texts) {
+        const found = typeof text === 'string' ? findAnswers(text, now) : [];
+        if (found.length > 0) answers = found; // the latest replaces earlier drafts
+      }
+    }
+  }
+  return answers;
+}
+
+function readAnswers(input, dir, now) {
+  const answers = findAnswers(input.last_assistant_message || '', now);
+  if (answers.length > 0 || !hasRecentReview(dir, now)) return answers;
+  try {
+    return answersFromTranscript(agentTranscriptPath(input), now);
+  } catch {
+    return [];
+  }
+}
+
 function record(command, input) {
   if (!input || typeof input.agent_id !== 'string' || !SAFE_ID.test(input.agent_id)) return;
   const dir = liveAgentsDir();
@@ -70,18 +132,26 @@ function record(command, input) {
   if (command === 'record-agent-start') {
     fs.mkdirSync(dir, { recursive: true });
     removeExpired(dir, now);
+    const earlier = readRecord(file); // the same agent, resumed
+    const startedAt = new Date(now).toISOString();
     writeRecord(file, {
       agentId: input.agent_id,
       agentType: input.agent_type || 'unknown',
       sessionId: input.session_id || null,
       transcriptPath: agentTranscriptPath(input),
-      startedAt: new Date(now).toISOString(),
+      startedAt,
+      firstStartedAt: (earlier && (earlier.firstStartedAt || earlier.startedAt)) || startedAt,
       finishedAt: null,
+      answers: (earlier && earlier.answers) || [],
     });
   } else if (command === 'record-agent-stop') {
     const started = readRecord(file);
     // No start record means Claude Code's own internal agent, not one Claude launched.
-    if (started) writeRecord(file, { ...started, finishedAt: new Date(now).toISOString() });
+    if (!started) return;
+    // Only ever added to: an agent resumed later cannot take back what it said.
+    const kept = started.answers || [];
+    const added = readAnswers(input, dir, now).filter((a) => !kept.some((k) => k.reviewId === a.reviewId && k.body === a.body));
+    writeRecord(file, { ...started, finishedAt: new Date(now).toISOString(), answers: [...kept, ...added] });
   }
 }
 

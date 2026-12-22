@@ -91,9 +91,9 @@ describe('hive-mind_init — schema drift (issue #826)', () => {
   it('round-trips defaults when only topology is given', async () => {
     const result = (await initTool.handler({ topology: 'mesh' })) as InitResult;
     expect(result.success).toBe(true);
-    expect(result.consensus).toBe('byzantine');
+    expect(result.consensus).toBe('majority');
     expect(result.config).toMatchObject({
-      consensus: 'byzantine',
+      consensus: 'majority',
       maxAgents: 15,
       persist: true,
       memoryBackend: 'hybrid',
@@ -114,9 +114,9 @@ describe('hive-mind_init — schema drift (issue #826)', () => {
     expect(status.config.memoryBackend).toBe('memory');
   });
 
-  it('falls back to byzantine for unknown consensus values (no untyped passthrough)', async () => {
+  it('falls back to majority for unknown consensus values (no untyped passthrough)', async () => {
     const result = (await initTool.handler({ topology: 'mesh', consensus: 'nonsense' })) as InitResult;
-    expect(result.consensus).toBe('byzantine');
+    expect(result.consensus).toBe('majority');
   });
 
   it('hive-mind_spawn enforces maxAgents — caps a request that exceeds the cap', async () => {

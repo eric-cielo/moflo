@@ -65,20 +65,56 @@ mcp__moflo__swarm_status({})   // read realAgents.startedSinceSwarmInit
 > **`-h` is the user's request for agents** — same as SWARM above. One context
 > cannot form a consensus; if you cannot spawn `Agent`, say so and stop.
 
-Use for consensus-based decisions:
-- Architecture choices
-- Approach tradeoffs
-- Design decisions with multiple valid options
+Several independent agents judge the same work. moflo reads each result from the agent's own report, so you cannot answer for them.
+
+| Question | `kind` | How it ends |
+|---|---|---|
+| Is this plan or change right? | `findings` | Every finding is kept, then proven or disproven |
+| Which option is better, when neither can be proven? | `choice` | The judges vote, and every dissent is reported |
 
 Required pattern:
 ```javascript
 // 1. Init the hive — MANDATORY, gate-enforced
-mcp__moflo__hive-mind_init({ ... })
+mcp__moflo__hive-mind_init({ topology: "mesh" })
 
-// 2. Spawn workers + reach consensus via mcp__moflo__hive-mind_consensus
-mcp__moflo__hive-mind_spawn({ ... })
-mcp__moflo__hive-mind_consensus({ ... })
+// 2. Open a review. Name the material and what it must do, not your own conclusion
+mcp__moflo__hive-mind_review({ action: "open", kind: "findings",
+  question: "Does the plan in <path> solve the ticket?", requirements: ["..."] })
+
+// 3. Launch one agent per returned judge, in one message, with its prompt UNCHANGED
+Agent({ subagent_type: "reviewer", prompt: judges[0].prompt })
+Agent({ subagent_type: "reviewer", prompt: judges[1].prompt })
+Agent({ subagent_type: "reviewer", prompt: judges[2].prompt })
+
+// 4. When all have finished, read the result
+mcp__moflo__hive-mind_review({ action: "status", reviewId })
+
+// 5. Prove or disprove each finding with a test or command, then record it
+mcp__moflo__hive-mind_review({ action: "resolve", reviewId, findingId: "F1",
+  outcome: "confirmed", evidence: "<what you ran and what it showed>" })
 ```
+
+For a `choice`, name the options in step 2 and skip step 5:
+```javascript
+mcp__moflo__hive-mind_review({ action: "open", kind: "choice", options: ["REST", "GraphQL"],
+  question: "Which API style fits the service described in <path>?" })
+```
+
+When two findings are the same problem, resolve one with `outcome: "duplicate"`, `duplicateOf: "F1"` and `evidence` saying why.
+
+Act on `verdict`, and follow the `next` field it comes with:
+
+| `verdict` | Action |
+|---|---|
+| `incomplete` | A judge gave no readable result. Launch a new agent for that job. NEVER treat it as a pass. |
+| `needs-proof` | Resolve each open finding. NEVER drop one because only one judge reported it. |
+| `fail` | A finding is confirmed. Fix it, then open a new review. |
+| `ask-user` | Show the unresolved findings to the user and let them decide. |
+| `pass` | Continue. |
+| `decided` | Report the choice and every dissent. |
+| `no-decision` | Give the user the votes and reasons, and let them choose. |
+
+NEVER cast votes for judges with `hive-mind_consensus`. It counts votes from registered workers, and registering a worker does not start an agent.
 
 ## NORMAL mode (default)
 

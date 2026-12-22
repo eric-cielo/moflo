@@ -374,6 +374,23 @@ export async function _probeHiveMemoryGetForTest(
 // Hive-Mind Functional Check
 // ============================================================================
 
+/** Fails if the hive counts a vote from a name nobody registered. Exported for its test. */
+export async function probeUnknownVoter(hiveMindTools: ToolHandler[], details: FunctionalCheckDetail[]): Promise<void> {
+  const proposal = (await getTool(hiveMindTools, 'hive-mind_consensus')?.handler?.({
+    action: 'propose', type: 'doctor-voter',
+  })) as { proposalId?: string } | undefined;
+  await safeInvoke(hiveMindTools, 'hive-mind_consensus', {
+    action: 'vote', proposalId: proposal?.proposalId, vote: true, voterId: 'doctor-invented-voter',
+  }, details, {
+    id: 'hive-mind_consensus.unknown-voter-refused',
+    mcpTool: 'hive-mind_consensus',
+    expected: 'an error, and no vote counted',
+    assert: (raw) => ((raw as { error?: string })?.error?.includes('not counted')
+      ? null
+      : `an invented voter was not refused: ${JSON.stringify(raw)}`),
+  });
+}
+
 export async function checkHiveMindFunctional(): Promise<FunctionalHealthCheck> {
   const details: FunctionalCheckDetail[] = [];
 
@@ -487,6 +504,9 @@ export async function checkHiveMindFunctional(): Promise<FunctionalHealthCheck> 
       });
     }
   }
+
+  // 5b. A voter the hive never registered must be refused.
+  if (workerIds.length >= 2) await probeUnknownVoter(hiveMindTools, details);
 
   // 6. hive-mind_memory roundtrips via Memory DB write-through.
   // Memory backend unavailable (e.g. fresh smoke fixture before `memory init`)

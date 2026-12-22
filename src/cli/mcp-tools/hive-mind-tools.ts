@@ -18,6 +18,10 @@ import { validateAgentType } from './agent-tools.js';
 import type { AgentType } from '../swarm/types.js';
 import { SWARM_CONSTANTS } from '../swarm/types.js';
 import { generateId } from '../shared/utils/id.js';
+import { errorDetail } from '../shared/utils/error-detail.js';
+import { openReview, OUTCOMES, resolveFinding, reviewStatus, type OpenReviewInput } from '../services/hive-review.js';
+import { findLiveAgentsRoot } from '../services/live-agents.js';
+import { decide, toVotingRule, votesNeeded, VOTING_RULES, type VotingRule } from '../services/voting.js';
 
 // Namespace constants — avoids hardcoded strings scattered across handlers
 const HIVE_NS = 'hive-mind' as const;
@@ -79,12 +83,13 @@ async function getWriteThroughAdapter(): Promise<WriteThroughAdapter> {
 
 // ===== In-memory hive state (replaces state.json) =====
 
-type ConsensusAlgorithm = 'byzantine' | 'raft' | 'gossip' | 'crdt' | 'quorum';
 type MemoryBackend = 'memory' | 'sqlite' | 'agentdb' | 'hybrid';
 
-const CONSENSUS_ALGORITHMS = ['byzantine', 'raft', 'gossip', 'crdt', 'quorum'] as const;
+// The older algorithm names stay accepted; each applies `majority`, as it always has.
+const CONSENSUS_ALGORITHMS = [...VOTING_RULES, 'byzantine', 'raft', 'gossip', 'crdt', 'quorum'] as const;
+type ConsensusAlgorithm = (typeof CONSENSUS_ALGORITHMS)[number];
 const MEMORY_BACKENDS = ['memory', 'sqlite', 'agentdb', 'hybrid'] as const;
-const DEFAULT_CONSENSUS: ConsensusAlgorithm = 'byzantine';
+const DEFAULT_CONSENSUS: ConsensusAlgorithm = 'majority';
 const DEFAULT_MEMORY_BACKEND: MemoryBackend = 'hybrid';
 const DEFAULT_MAX_AGENTS = 15;
 const HARD_MAX_AGENTS = SWARM_CONSTANTS.DEFAULT_MAX_AGENTS;
@@ -115,13 +120,17 @@ interface ConsensusProposal {
   proposedBy: string;
   proposedAt: string;
   votes: Record<string, boolean>;
-  status: 'pending' | 'approved' | 'rejected';
+  /** Fixed when proposed, so workers joining or leaving cannot change the bar. */
+  rule: VotingRule;
+  voters: string[];
+  status: 'pending' | 'approved' | 'rejected' | 'no-decision';
 }
 
 interface ConsensusResult {
   proposalId: string;
   type: string;
-  result: 'approved' | 'rejected';
+  result: 'approved' | 'rejected' | 'no-decision';
+  rule: VotingRule;
   votes: { for: number; against: number };
   decidedAt: string;
 }
@@ -353,8 +362,8 @@ export const hiveMindTools: MCPTool[] = [
         consensus: {
           type: 'string',
           enum: [...CONSENSUS_ALGORITHMS],
-          description: 'Consensus algorithm reported by hive-mind_status; recorded as the hive\'s configured algorithm',
-          default: 'byzantine',
+          description: 'Voting rule: majority, two-thirds or unanimous. The older names (byzantine, raft, gossip, crdt, quorum) still work and apply majority',
+          default: DEFAULT_CONSENSUS,
         },
         maxAgents: {
           type: 'number',
@@ -410,6 +419,7 @@ export const hiveMindTools: MCPTool[] = [
         hiveId,
         topology: hiveState.topology,
         consensus: config.consensus,
+        votingRule: toVotingRule(config.consensus),
         queenId,
         status: 'initialized',
         config: {
@@ -453,6 +463,7 @@ export const hiveMindTools: MCPTool[] = [
         status: hiveState.initialized ? 'active' : 'offline',
         topology: hiveState.topology,
         consensus: hiveState.config.consensus,
+        votingRule: toVotingRule(hiveState.config.consensus),
         config: { ...hiveState.config },
         queen: hiveState.queen ? {
           id: hiveState.queen.agentId,
@@ -605,7 +616,7 @@ export const hiveMindTools: MCPTool[] = [
   },
   {
     name: 'hive-mind_consensus',
-    description: 'Propose or vote on consensus',
+    description: 'Propose or vote among registered hive workers. To collect judgements from real agents, use hive-mind_review',
     category: 'hive-mind',
     inputSchema: {
       type: 'object',
@@ -623,7 +634,14 @@ export const hiveMindTools: MCPTool[] = [
       const action = input.action as string;
       const bus = await getMessageBus();
 
+      if ((action === 'propose' || action === 'vote') && !hiveState.initialized) {
+        return { action, error: 'Hive-mind not initialized. Run hive-mind_init first.' };
+      }
+
       if (action === 'propose') {
+        if (hiveState.workers.length === 0) {
+          return { action, error: 'The hive has no workers to vote. Run hive-mind_spawn first.' };
+        }
         const proposalId = generateId('proposal');
         const proposal: ConsensusProposal = {
           proposalId,
@@ -632,6 +650,8 @@ export const hiveMindTools: MCPTool[] = [
           proposedBy: (input.voterId as string) || 'system',
           proposedAt: new Date().toISOString(),
           votes: {},
+          rule: toVotingRule(hiveState.config.consensus),
+          voters: [...hiveState.workers],
           status: 'pending',
         };
 
@@ -654,7 +674,8 @@ export const hiveMindTools: MCPTool[] = [
           proposalId,
           type: proposal.type,
           status: 'pending',
-          requiredVotes: Math.floor(hiveState.workers.length / 2) + 1,
+          rule: proposal.rule,
+          requiredVotes: votesNeeded(proposal.rule, proposal.voters.length),
         };
       }
 
@@ -665,7 +686,13 @@ export const hiveMindTools: MCPTool[] = [
         }
 
         const voterId = input.voterId as string;
-        proposal.votes[voterId] = input.vote as boolean;
+        if (!proposal.voters.includes(voterId)) {
+          return { action, proposalId: proposal.proposalId, error: `"${voterId}" was not a worker in this hive when the proposal was made, so its vote was not counted` };
+        }
+        if (typeof input.vote !== 'boolean') {
+          return { action, proposalId: proposal.proposalId, error: 'vote must be true or false' };
+        }
+        proposal.votes[voterId] = input.vote;
 
         // Broadcast vote via MessageBus
         await bus.sendUnified({
@@ -680,24 +707,15 @@ export const hiveMindTools: MCPTool[] = [
         });
 
         const tally = countVotes(proposal.votes);
-        const majority = Math.floor(hiveState.workers.length / 2) + 1;
+        const decision = decide(proposal.rule, { approved: tally.for, rejected: tally.against }, proposal.voters.length);
 
-        if (tally.for >= majority) {
-          proposal.status = 'approved';
+        if (decision.status !== 'pending') {
+          proposal.status = decision.status === 'decided' ? (decision.winner as 'approved' | 'rejected') : 'no-decision';
           hiveState.consensus.history.push({
             proposalId: proposal.proposalId,
             type: proposal.type,
-            result: 'approved',
-            votes: tally,
-            decidedAt: new Date().toISOString(),
-          });
-          hiveState.consensus.pending = hiveState.consensus.pending.filter(p => p.proposalId !== proposal.proposalId);
-        } else if (tally.against >= majority) {
-          proposal.status = 'rejected';
-          hiveState.consensus.history.push({
-            proposalId: proposal.proposalId,
-            type: proposal.type,
-            result: 'rejected',
+            result: proposal.status,
+            rule: proposal.rule,
             votes: tally,
             decidedAt: new Date().toISOString(),
           });
@@ -711,6 +729,7 @@ export const hiveMindTools: MCPTool[] = [
           vote: input.vote,
           votesFor: tally.for,
           votesAgainst: tally.against,
+          rule: proposal.rule,
           status: proposal.status,
         };
       }
@@ -735,7 +754,8 @@ export const hiveMindTools: MCPTool[] = [
           votesFor: tally.for,
           votesAgainst: tally.against,
           totalVotes: Object.keys(proposal.votes).length,
-          requiredMajority: Math.floor(hiveState.workers.length / 2) + 1,
+          rule: proposal.rule,
+          requiredMajority: votesNeeded(proposal.rule, proposal.voters.length),
         };
       }
 
@@ -753,6 +773,50 @@ export const hiveMindTools: MCPTool[] = [
       }
 
       return { action, error: 'Unknown action' };
+    },
+  },
+  {
+    name: 'hive-mind_review',
+    description: 'Have several independent agents judge the same work. Collects each result from the agent\'s own report; results cannot be submitted here. Open a review, launch its judges with the Agent tool, then read status and resolve each finding with evidence',
+    category: 'hive-mind',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['open', 'status', 'resolve'], description: 'Review action' },
+        kind: { type: 'string', enum: ['findings', 'choice'], description: 'open: "findings" looks for provable problems; "choice" votes between options that cannot be proven', default: 'findings' },
+        question: { type: 'string', description: 'open: what to judge, and where the material is' },
+        requirements: { type: 'array', items: { type: 'string' }, description: 'open: what the work must do' },
+        options: { type: 'array', items: { type: 'string' }, description: 'open: the options, for kind "choice"' },
+        rule: { type: 'string', enum: [...VOTING_RULES], description: 'open: voting rule for kind "choice"', default: 'majority' },
+        judges: {
+          type: 'array',
+          items: { type: 'object', properties: { job: { type: 'string' }, instructions: { type: 'string' } }, required: ['job', 'instructions'] },
+          description: 'open: one different job per judge. Leave out for three standard jobs',
+        },
+        reviewId: { type: 'string', description: 'status, resolve: the review' },
+        findingId: { type: 'string', description: 'resolve: the finding, such as F1' },
+        outcome: { type: 'string', enum: [...OUTCOMES], description: 'resolve: what the proof showed' },
+        evidence: { type: 'string', description: 'resolve: what was run and what it showed, or why two findings are the same' },
+        duplicateOf: { type: 'string', description: 'resolve: the finding this one repeats' },
+      },
+      required: ['action'],
+    },
+    handler: async (input) => {
+      const root = findLiveAgentsRoot();
+      try {
+        switch (input.action) {
+          case 'open':
+            return { success: true, ...openReview(root, { ...input, rule: toVotingRule(input.rule) } as unknown as OpenReviewInput) };
+          case 'status':
+            return { success: true, ...reviewStatus(root, input.reviewId) };
+          case 'resolve':
+            return { success: true, ...resolveFinding(root, input.reviewId, input) };
+          default:
+            return { success: false, error: 'action must be open, status or resolve' };
+        }
+      } catch (err) {
+        return { success: false, error: errorDetail(err) };
+      }
     },
   },
   {
