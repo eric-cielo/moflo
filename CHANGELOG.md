@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — `swarm_status` shows the agents Claude Code really runs
+
+- **Real agents are recorded.** Hooks record each agent as it starts and finishes. `swarm_status`
+  reports them as `realAgents`, separate from the agents registered with `agent_spawn`, which never
+  starts one. `flo swarm status` shows them too; its agent counts were always 0.
+- **`/flo -s` checks that agents started** before reporting that a swarm ran.
+- **The healer says what it proved.** Its swarm, hive-mind and subagent checks test records and
+  message routing, not agents, and now say so. The subagent check no longer passes when shutdown
+  fails. A new `Agent Tracking` check tests the recording.
+
+Existing projects get the new hooks at the next session start after upgrading.
+
 ### Changed — a `/verify` PASS must be backed by its own criteria
 
 - **The PR gate checks the verdict against its criteria.** It read only the overall result, so a PASS

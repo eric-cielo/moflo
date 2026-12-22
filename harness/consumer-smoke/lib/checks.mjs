@@ -1186,6 +1186,27 @@ export function mcpTools(consumerDir) {
 }
 
 /**
+ * Runs the packaged agent hook and reads its record back, on every OS in CI.
+ * Points the healer check at the installed package because this fixture never
+ * runs `flo init`, so its own `.claude/` has no hooks to verify.
+ */
+export async function agentTracking(consumerDir) {
+  section('Agent tracking');
+  const pkg = join(consumerDir, 'node_modules', 'moflo');
+  const module = join(pkg, 'dist', 'src', 'cli', 'commands', 'doctor-checks-live-agents.js');
+  try {
+    const { checkLiveAgentTracking } = await import(pathToFileURL(module).href);
+    const result = await checkLiveAgentTracking(pkg);
+    // Match the message, not the status: the package ships no settings.json, so
+    // the check also warns, correctly, that nothing runs the hook there.
+    const ok = result.message.startsWith('Recording works');
+    record('agent-tracking', ok ? 'pass' : 'fail', result.message);
+  } catch (err) {
+    record('agent-tracking', 'fail', err.message);
+  }
+}
+
+/**
  * #1053 S3 + S4: epic-specific assertions on a fresh consumer install.
  *  - subagent-bootstrap.json directive contains the traversal crumb (one of
  *    the 6 protocol touchpoints — drift-guards in moflo's own test tree pin

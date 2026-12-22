@@ -135,7 +135,7 @@ describe('doctor-checks-deep', () => {
     });
 
     it('should have valid event types', () => {
-      const validEvents = ['PreToolUse', 'PostToolUse', 'UserPromptSubmit', 'Stop'];
+      const validEvents = ['PreToolUse', 'PostToolUse', 'UserPromptSubmit', 'SubagentStart', 'SubagentStop', 'Stop'];
       for (const hook of REQUIRED_HOOK_WIRING) {
         expect(validEvents).toContain(hook.event);
       }

@@ -44,8 +44,19 @@ mcp__moflo__agent_spawn({ agentType: "reviewer", ... })
 Agent({ prompt: "...", subagent_type: "researcher", run_in_background: true })
 Agent({ prompt: "...", subagent_type: "coder", run_in_background: true })
 
-// 5. Wait for results, synthesize, continue
+// 5. Confirm the agents really started
+mcp__moflo__swarm_status({})   // read realAgents.startedSinceSwarmInit
+
+// 6. Wait for results, synthesize, continue
 ```
+
+`agent_spawn` adds a record; only the `Agent` tool starts an agent. Decide from `realAgents.startedSinceSwarmInit`:
+
+| `thisSession` | `otherSessions` | Action |
+|---|---|---|
+| 1 or more | any | The swarm ran. Continue. |
+| 0 | 1 or more | Not confirmed: these agents may belong to another Claude session. Call `swarm_status` with `includeAgents: true` and match the agent types you dispatched. |
+| 0 | 0 | No agent was recorded. Tell the user, and never report the swarm as having run. If agents did return results, recording is not working: suggest `flo healer -c agent-tracking`. |
 
 ## HIVE-MIND mode (`-h`, `--hive`)
 

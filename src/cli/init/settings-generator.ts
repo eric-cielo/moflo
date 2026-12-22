@@ -445,6 +445,24 @@ function generateHooksConfig(config: HooksConfig): object {
           command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/subagent-start.cjs"',
           timeout: HOOK_TIMEOUT_SECONDS.default,
         },
+        {
+          type: 'command',
+          command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/agent-tracker.cjs" record-agent-start',
+          timeout: HOOK_TIMEOUT_SECONDS.default,
+        },
+      ],
+    },
+  ];
+
+  // SubagentStop — record that an agent finished, for swarm_status
+  hooks.SubagentStop = [
+    {
+      hooks: [
+        {
+          type: 'command',
+          command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/agent-tracker.cjs" record-agent-stop',
+          timeout: HOOK_TIMEOUT_SECONDS.default,
+        },
       ],
     },
   ];

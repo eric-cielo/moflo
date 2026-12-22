@@ -25,6 +25,7 @@ import {
   checkSwarmFunctional,
   checkHiveMindFunctional,
 } from './doctor-checks-swarm.js';
+import { checkLiveAgentTracking } from './doctor-checks-live-agents.js';
 import { checkMemoryAccessFunctional } from './doctor-checks-memory-access.js';
 import {
   checkBuildTools,
@@ -141,6 +142,7 @@ export const allChecks: CheckFn[] = [
   // agent-id (not absolute counts) so they tolerate the parallel batch.
   checkSwarmFunctional,
   checkHiveMindFunctional,
+  () => checkLiveAgentTracking(),
   // Issue #844 — memory_store + memory_search round-trip across subagent,
   // swarm-agent, and hive-mind contexts.
   checkMemoryAccessFunctional,
@@ -233,6 +235,7 @@ export const componentMap: Record<string, CheckFn> = {
   'sandbox-tier': checkSandboxTier,
   'moflodb': checkMofloDbBridge,
   'bridge': checkMofloDbBridge,
+  'agent-tracking': () => checkLiveAgentTracking(),
   'swarm': checkSwarmFunctional,
   'swarm-functional': checkSwarmFunctional,
   'hive': checkHiveMindFunctional,

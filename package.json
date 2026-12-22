@@ -54,6 +54,7 @@
     "postinstall": "node scripts/prune-native-binaries.mjs && node scripts/post-install-notice.mjs && node scripts/post-install-bootstrap.mjs",
     "test": "node scripts/test-runner.mjs",
     "test:ui": "vitest --ui",
+    "test:real-agent": "node scripts/test-real-agent.mjs",
     "test:smoke": "node harness/consumer-smoke/run.mjs",
     "test:smoke:populated": "node harness/consumer-smoke/run-populated.mjs",
     "bench": "vitest run --config vitest.bench.config.ts",

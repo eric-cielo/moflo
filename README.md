@@ -871,7 +871,8 @@ Hooks are shell commands that Claude Code runs automatically at specific points 
 | **PostToolUse: memory_store** | `flo gate record-learnings-stored` | Records that learnings were persisted to memory | Yes |
 | **UserPromptSubmit** | `prompt-hook.mjs` | Resets per-prompt gate state, tracks context bracket, routes task to agent | Yes |
 | **UserPromptSubmit** | `meditate-capture.mjs meditate-detect` | Auto-meditate: notices when a durable lesson emerges in the live session and queues it for distillation | Yes |
-| **SubagentStart** | `subagent-start` | Injects context and guidance into spawned sub-agents | Yes |
+| **SubagentStart** | `subagent-start`, `agent-tracker` | Injects context and guidance into spawned sub-agents, and records that they started | Yes |
+| **SubagentStop** | `agent-tracker` | Records that a sub-agent finished, so `swarm_status` shows real agents | Yes |
 | **SessionStart** | `session-start-launcher.mjs` | Launches auto-indexers (guidance, code map, tests), restores session state, fires the auto-meditate distillation pass | Yes |
 | **SessionStart** | `auto-memory-hook.mjs` | Imports auto-memory entries from Claude's persistent memory | Yes |
 | **Stop** | `flo hooks session-end` | Persists session metrics, exports learning data | Yes |
