@@ -272,7 +272,7 @@ Pass through the output verbatim. If the Healer reports manual-only fixes, surfa
 Suggest:
 
 ```bash
-npx moflo init --upgrade
+npx moflo init upgrade
 ```
 
 This is the standard wiring repair path. If the user is wary of running init, surface the specific missing keys from `.claude/settings.json` and offer to write them directly.
@@ -305,7 +305,7 @@ Never leave the user without a clear next step.
 - **No kitchen sink.** The audit checklist is locked at the categories above. New checks require a specific portable benefit and an issue to discuss them.
 - **Read-only by default.** `/eldar` (no flag) never writes. Only `--fix` writes, and only with per-finding confirmation.
 - **Step 1g is mandatory, not optional.** Whenever `.claude/guidance/` has at least one file, `/guidance -a` runs inline as part of every audit. Saying "rerun /guidance -a separately if you want a structural pass" is a defect, not a feature — the user already asked for the structural pass by typing /eldar.
-- **Hand off to specialists.** `/guidance` for guidance authoring, `flo healer --fix` for setup repair, `flo init --upgrade` for wiring. The Eldar route, they don't reimplement.
+- **Hand off to specialists.** `/guidance` for guidance authoring, `flo healer --fix` for setup repair, `flo init upgrade` for wiring. The Eldar route, they don't reimplement.
 
 ## See Also
 

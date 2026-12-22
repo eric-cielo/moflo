@@ -14,11 +14,31 @@ they are on, any agent Claude gives a name becomes a teammate, without asking.
 
 - **New projects** no longer get `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS`, or the `moflo.agentTeams`
   block, which nothing read.
-- **Existing projects** have both removed automatically when you upgrade, with a message: at the next
-  session start, or when you run `flo init`. Teams are off from the session after that. It happens
-  once, so if you turn teams back on, moflo leaves them on.
-- **To use agent teams,** set `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` to `"1"` under `env` in
-  `.claude/settings.local.json`.
+- **Existing projects** have teams turned off automatically when you upgrade, with a message: at the
+  next session start, or when you run `flo init` or `flo init upgrade`. Teams are off from the session
+  after that. This includes a setting you added to `.claude/settings.json` yourself, which moflo
+  cannot tell apart from its own.
+- **It happens once.** To use agent teams, set `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` to `"1"` under
+  `env` in `.claude/settings.local.json`. moflo never changes that file.
+
+Messages and docs that named `flo init --upgrade` now give the real command, `flo init upgrade`.
+
+### Fixed — upgrades could lose settings and files
+
+- **The file is no longer deleted.** Running `flo init upgrade` after installing a new version, before
+  starting a session, listed `.claude/settings.json` as a file moflo installed. The next session start
+  then deleted it as retired, along with your own permissions and hooks. moflo no longer lists it, and
+  session start no longer deletes it when an older version did.
+- **Turning off script or helper updates no longer deletes them.** With `auto_update.scripts` or
+  `auto_update.helpers` set to `false`, the next upgrade removed moflo's scripts or helpers as retired.
+  A file that failed to copy could be removed the same way.
+- **Choices under the old `claudeFlow` name are kept** when `moflo` settings exist too.
+- **`flo init upgrade` no longer ends in "Upgrade failed"** in a project that has already had a session.
+
+### Fixed — `daemon.autoStart: false` is kept after upgrading
+
+Upgrades move settings from `claudeFlow` to `moflo` in `.claude/settings.json`, but session start still
+read this one only from the old name, so the background daemon started anyway. Both names now work.
 
 ### Added — `swarm_status` shows the agents Claude Code really runs
 
@@ -62,7 +82,7 @@ extra commands onto a moflo hook, are left as they are.
   gets 300s because upgrade sessions migrate and re-embed inline.
 - **`session-end` runs on `SessionEnd` instead of `Stop`.** `Stop` fires after every reply, so
   moflo's background indexing was being killed mid-session.
-- **`init --upgrade` keeps a project's own `TeammateIdle` and `TaskCompleted` hooks.** Both are valid
+- **`init upgrade` keeps a project's own `TeammateIdle` and `TaskCompleted` hooks.** Both are valid
   events; only the commands early moflo versions wrote are removed. It also no longer adds a second
   auto-memory sync.
 - **`gate-hook.mjs` allows gates 8s instead of 5s**, so a slow machine is less likely to lose a

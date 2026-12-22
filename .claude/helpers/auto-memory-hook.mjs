@@ -67,7 +67,7 @@ async function doImport() {
   }
 
   // Full implementation deferred to copied version
-  dim('Auto memory import available — run init --upgrade for full support');
+  dim('Auto memory import available — run init upgrade for full support');
 }
 
 async function doSync() {
@@ -83,12 +83,12 @@ async function doSync() {
     return;
   }
 
-  dim('Auto memory sync available — run init --upgrade for full support');
+  dim('Auto memory sync available — run init upgrade for full support');
 }
 
 function doStatus() {
   console.log('\n=== Auto Memory Bridge Status ===\n');
-  console.log('  Package:        Fallback mode (run init --upgrade for full)');
+  console.log('  Package:        Fallback mode (run init upgrade for full)');
   console.log(`  Store:          ${existsSync(STORE_PATH) ? 'Initialized' : 'Not initialized'}`);
   console.log('');
 }

@@ -162,7 +162,7 @@ Helper scripts (`bin/*.mjs`, `bin/*.cjs`, hook handlers, statusline, auto-memory
 
 | Rule | Why |
 |------|-----|
-| If the script has no per-project interpolation, save it as a static file under `bin/` | Dynamic generation at runtime adds fragile moving parts (background `init --upgrade`, race conditions with session-start exit) and produces stale scripts when the sync list is incomplete |
+| If the script has no per-project interpolation, save it as a static file under `bin/` | Dynamic generation at runtime adds fragile moving parts (background `init upgrade`, race conditions with session-start exit) and produces stale scripts when the sync list is incomplete |
 | Add the script to the appropriate sync list in `bin/session-start-launcher.mjs` AND `src/cli/init/moflo-init.ts` | Otherwise the file ships to `node_modules/` but never reaches the consumer's `.claude/`. See feedback memory `feedback_scriptfiles_sync` |
 | Per-source destination is fixed by the launcher's section 3 sub-step ("Sync scripts" vs "Sync helpers") | Consumers expect specific files at specific paths; moving destinations between releases breaks downstream tooling |
 
