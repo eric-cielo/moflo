@@ -7,8 +7,8 @@
  * deterministic and unit-testable instead of a prose decision Claude makes
  * over and over per run.
  *
- * Rule: default to single-agent Sonnet review. Escalate to a 3-agent Sonnet
- * fan-out (NORMAL) when diff signals warrant it, and to a 3-agent Opus fan-out
+ * Rule: default to single-agent Sonnet review. Escalate to a 4-agent Sonnet
+ * fan-out (NORMAL) when diff signals warrant it, and to a 4-agent Opus fan-out
  * (DEEP) only for genuinely architectural diffs — ordinary review is
  * breadth-bound (Sonnet wins), but architectural review is depth-bound (Opus
  * earns its cost). The most extreme diffs additionally suggest handing off to
@@ -25,7 +25,7 @@
  *   {
  *     "tier": "TRIVIAL" | "SMALL" | "NORMAL" | "DEEP",
  *     "model": "sonnet" | "haiku" | "opus",
- *     "agentCount": 0 | 1 | 3,
+ *     "agentCount": 0 | 1 | 4,
  *     "escalate": { suggested: bool, target: "builtin-simplify"|null, reason: string|null },
  *     "reasoning": [string, ...],
  *     "stats": { added, deleted, fileCount, declAdded, declRemoved, tsjsLOC, tsjsNetDecls, otherNetAdded, ... }
@@ -72,7 +72,11 @@ const UNTRACKED_MAX_BYTES = 8 * 1024 * 1024;
 // unmeasurable, which forces review rather than quietly undercounting.
 const UNTRACKED_TOTAL_BUDGET = 32 * 1024 * 1024;
 
-// Paths where new logic warrants the 3-agent fan-out.
+// One reviewer per axis the skill fans out over: reuse, quality, efficiency,
+// correctness. Must match the axes listed in flo-simplify's SKILL.md.
+const FAN_OUT_AGENTS = 4;
+
+// Paths where new logic warrants the full fan-out.
 // Mechanical edits inside these paths are still SMALL; only adding/removing
 // declarations triggers escalation.
 const SECURITY_PATHS = [
@@ -437,7 +441,7 @@ function decideMeasured(stats) {
   // mechanical moves never reach here, and noise/docs/data were stripped from
   // these signals in parseDiff.
   //
-  //   • DEEP            → runs a 3-agent Opus pass automatically (depth-bound
+  //   • DEEP            → runs a 4-agent Opus pass automatically (depth-bound
   //                       architectural review; ordinary review stays Sonnet).
   //   • DEEP + handoff  → also suggests Claude Code's built-in /simplify for the
   //                       most extreme diffs (escalate.suggested = true). The
@@ -458,7 +462,7 @@ function decideMeasured(stats) {
 
   if (handoffTriggers.length > 0) {
     return {
-      tier: 'DEEP', model: 'opus', agentCount: 3,
+      tier: 'DEEP', model: 'opus', agentCount: FAN_OUT_AGENTS,
       escalate: { suggested: true, target: 'builtin-simplify', reason: handoffTriggers.join('; ') },
       reasoning: handoffTriggers, stats,
     };
@@ -472,19 +476,19 @@ function decideMeasured(stats) {
 
   if (deepTriggers.length > 0) {
     return {
-      tier: 'DEEP', model: 'opus', agentCount: 3,
+      tier: 'DEEP', model: 'opus', agentCount: FAN_OUT_AGENTS,
       escalate: noEscalate(),
       reasoning: deepTriggers, stats,
     };
   }
 
-  // Escalation triggers — any one trips NORMAL (3 agents).
-  // Sonnet — ordinary cross-cutting review is breadth-bound, so 3 Sonnet agents
+  // Escalation triggers — any one trips NORMAL (4 agents).
+  // Sonnet — ordinary cross-cutting review is breadth-bound, so 4 Sonnet agents
   // are the right tool; Opus is reserved for the DEEP (architectural) tier above.
   const triggers = [];
   // Volume means reviewable lines: a lockfile bump is hundreds of lines no
   // reviewer reads, so noise (NOISE_FILE: lockfiles, snapshots, generated,
-  // vendored, minified) never buys the 3-agent fan-out on its own.
+  // vendored, minified) never buys the 4-agent fan-out on its own.
   const reviewableChange = totalChange - (stats.noiseLOC || 0);
   if (reviewableChange > 500) triggers.push(`>500 LOC changed (${reviewableChange}, excluding noise files)`);
   if (stats.fileCount >= 5 && stats.netDecls >= 3) triggers.push(`${stats.fileCount} files with ${stats.netDecls} net new declarations`);
@@ -492,7 +496,7 @@ function decideMeasured(stats) {
   if (stats.newFiles >= 3 && stats.declAdded >= 5) triggers.push(`${stats.newFiles} new files with ${stats.declAdded} new declarations`);
 
   if (triggers.length > 0) {
-    return { tier: 'NORMAL', model: 'sonnet', agentCount: 3, escalate: noEscalate(), reasoning: triggers, stats };
+    return { tier: 'NORMAL', model: 'sonnet', agentCount: FAN_OUT_AGENTS, escalate: noEscalate(), reasoning: triggers, stats };
   }
 
   // Default: SMALL — single sonnet agent
@@ -517,10 +521,10 @@ function decide(stats) {
   // Whatever DID parse may already warrant more than the forced NORMAL floor;
   // an architectural diff whose working-tree half went missing stays DEEP.
   const measured = decideMeasured(stats);
-  if (measured.agentCount >= 3) {
+  if (measured.agentCount >= FAN_OUT_AGENTS) {
     return { ...measured, reasoning: [note].concat(measured.reasoning) };
   }
-  return { tier: 'NORMAL', model: 'sonnet', agentCount: 3, escalate: noEscalate(), reasoning: [note], stats };
+  return { tier: 'NORMAL', model: 'sonnet', agentCount: FAN_OUT_AGENTS, escalate: noEscalate(), reasoning: [note], stats };
 }
 
 function classifyDiff(diffText) {
