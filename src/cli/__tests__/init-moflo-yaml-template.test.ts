@@ -12,6 +12,7 @@ import {
   defaultMofloYamlConfig,
   ensureMofloYamlExists,
   validateMofloYaml,
+  findRetiredSettings,
   REQUIRED_TOP_LEVEL_SECTIONS,
   detectExtensions,
   discoverSrcDirs,
@@ -49,7 +50,7 @@ describe('renderMofloYaml', () => {
     const yaml = renderMofloYaml(baselineConfig);
     for (const key of [
       'project:', 'guidance:', 'code_map:', 'tests:', 'gates:', 'auto_index:',
-      'memory:', 'hooks:', 'mcp:', 'sandbox:', 'status_line:', 'models:', 'model_routing:',
+      'memory:', 'hooks:', 'mcp:', 'sandbox:', 'status_line:',
     ]) {
       expect(yaml).toContain(key);
     }
@@ -87,9 +88,10 @@ describe('renderMofloYaml', () => {
     expect(offYaml).toMatch(/gate: false/);
   });
 
-  it('keeps model_routing.enabled at true (#894 default flip)', () => {
+  it('writes no setting moflo ignores (#1551)', () => {
     const yaml = renderMofloYaml(baselineConfig);
-    expect(yaml).toMatch(/model_routing:\n\s+enabled: true/);
+    expect(findRetiredSettings(yaml)).toEqual([]);
+    expect(yaml).not.toMatch(/\b(haiku|sonnet|opus)\b/);
   });
 
   it('keeps sandbox.enabled at false (opt-in)', () => {
@@ -169,7 +171,7 @@ describe('ensureMofloYamlExists', () => {
     const content = fs.readFileSync(path.join(root, 'moflo.yaml'), 'utf-8');
     for (const key of [
       'project:', 'guidance:', 'code_map:', 'tests:', 'gates:', 'auto_index:',
-      'memory:', 'hooks:', 'mcp:', 'sandbox:', 'status_line:', 'models:', 'model_routing:',
+      'memory:', 'hooks:', 'mcp:', 'sandbox:', 'status_line:',
     ]) {
       expect(content).toContain(key);
     }
@@ -237,7 +239,7 @@ describe('ensureMofloYamlExists — write safety (#895)', () => {
     const written = fs.readFileSync(path.join(root, 'moflo.yaml'), 'utf-8');
     expect(written.endsWith('\n')).toBe(true);
     expect(written).toContain('# MoFlo — Project Configuration');
-    expect(written).toContain('model_routing:');
+    expect(written).toContain('status_line:');
     // Confirm complete render by comparing to the canonical output
     expect(written).toBe(renderMofloYaml(defaultMofloYamlConfig(root)));
   });
@@ -272,7 +274,7 @@ describe('validateMofloYaml — compliance check (#895 doctor)', () => {
     const result = validateMofloYaml(yamlPath);
     expect(result.exists).toBe(true);
     expect(result.valid).toBe(false);
-    expect(result.missingSections).toContain('model_routing');
+    expect(result.missingSections).toContain('status_line');
     expect(result.missingSections).toContain('sandbox');
     expect(result.missingSections).not.toContain('project');
   });
@@ -284,6 +286,42 @@ describe('validateMofloYaml — compliance check (#895 doctor)', () => {
     expect(result.exists).toBe(true);
     expect(result.missingSections).toEqual([]);
     expect(result.issues).toEqual([]);
+  });
+
+  // What moflo 4.13.10 wrote. These files must stay valid as they are.
+  const oldSettings = `
+models:
+  default: opus
+  review: sonnet
+
+model_routing:
+  enabled: true
+  agent_overrides:
+    researcher: sonnet
+`;
+  const withOldSettings = () => {
+    ensureMofloYamlExists(root);
+    const current = fs.readFileSync(yamlPath, 'utf-8');
+    const old = current.replace(/^(  gate: .*)$/m, '$1\n  route: true   # Intelligent task routing') + oldSettings;
+    expect(old).not.toBe(current + oldSettings);
+    return old;
+  };
+
+  it.each([['LF', '\n'], ['CRLF', '\r\n']])('accepts an older file and names its unused settings (%s)', (_n, eol) => {
+    const old = withOldSettings().replace(/\n/g, eol);
+    fs.writeFileSync(yamlPath, old, 'utf-8');
+    const result = validateMofloYaml(yamlPath);
+    expect(result.valid).toBe(true);
+    expect(result.retiredSettings).toEqual(['models', 'model_routing', 'hooks.route']);
+    expect(fs.readFileSync(yamlPath, 'utf-8')).toBe(old);
+  });
+
+  it.each([
+    ['commented out', '#models:\n# model_routing:\nhooks:\n  gate: true\n  # route: true\n'],
+    ['same key in another section', 'hooks:\n  gate: true\nmerge:\n  route: true\n'],
+    ['nested deeper elsewhere', 'project:\n  models: 3\n'],
+  ])('does not report a setting that is %s', (_label, yaml) => {
+    expect(findRetiredSettings(yaml)).toEqual([]);
   });
 
   it('does not throw on unparseable filesystem state — returns issues instead', () => {

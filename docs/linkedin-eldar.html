@@ -164,7 +164,6 @@
   <li><strong>Setup health</strong> — every check the Healer reports (more on the Healer below).</li>
   <li><strong>Index freshness</strong> — does <code>.moflo/moflo.db</code> exist, are the guidance and code-map namespaces populated, when were they last refreshed.</li>
   <li><strong>Version skew</strong> — how far behind the latest <code>moflo</code> on npm you are.</li>
-  <li><strong>Model & token routing</strong> — is your sonnet→opus escalation rate suspicious? If so, point at the tuning guide.</li>
   <li><strong>CLAUDE.md</strong> — present, sized reasonably, every relative path it cites resolves.</li>
   <li><strong>Guidance content</strong> — how many guidance docs you have, sliced into "none / sparse / healthy".</li>
   <li><strong>Guidance structure</strong> — every existing doc is graded against the universal writing rules (delegated to <code>/guidance -a</code>).</li>
@@ -187,7 +186,6 @@
   This is where the audit pays for itself:</p>
 
 <ul>
-  <li><strong>Model &amp; routing stats</strong> — if the sonnet→opus escalation rate is high, the router is paying premium tokens for routine work. The Eldar pull stats from <code>hooks_model-stats</code> and point at the tuning guide.</li>
   <li><strong>Permissions block</strong> — without one in <code>.claude/settings.json</code>, every file edit, bash call, and MCP tool becomes a confirmation prompt. The cost is your attention, not just tokens — but it compounds across a session and breaks Claude out of flow.</li>
   <li><strong>Stale or empty index</strong> — if <code>.moflo/moflo.db</code> hasn't been refreshed (or guidance/code-map namespaces are empty), semantic search misses and Claude re-explores files it already knows. This is the single most common "why does Claude keep grep-ing the same directory" failure mode.</li>
   <li><strong>Empty subagent fleet</strong> — no project-specific subagents under <code>.claude/agents/</code> means every task runs in the main context window. Longer context, higher cost per turn, and parallel work that should fan out gets serialized.</li>

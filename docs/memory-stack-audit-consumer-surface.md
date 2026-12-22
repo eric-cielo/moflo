@@ -54,7 +54,7 @@ Removal safety assessment: Moderate risk with clear mitigation path.
 - Fallback: If unavailable, skips consolidate trigger; session still ends
 - Verdict: Safe to remove.
 
-#### 8. semanticRouter (Route queries by semantics)
+#### 8. semanticRouter (Route queries by semantics) — since removed
 - memory-bridge methods: bridgeRouteTask() line 1545, bridgeSemanticRoute() line 1814
 - Fallback: If unavailable, returns null; caller falls back to local router
 - Verdict: Safe to remove.

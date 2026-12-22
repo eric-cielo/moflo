@@ -70,30 +70,12 @@ memory:
 hooks:
   pre_edit: true                  # Track file edits for learning
   post_edit: true                 # Record edit outcomes, train neural patterns
-  pre_task: true                  # Get agent routing before task spawn
+  pre_task: true                  # Record task start
   post_task: true                 # Record task results for learning
   gate: true                      # Workflow gate enforcement (memory-first at scan/read layer)
-  route: true                     # Intelligent task routing on each prompt
   stop_hook: true                 # Session-end persistence and metric export
   session_restore: true           # Restore session state on start
   notification: true              # Hook into Claude Code notifications
-
-# Model preferences (haiku, sonnet, opus)
-models:
-  default: opus                   # General tasks
-  research: sonnet                # Research/exploration agents
-  review: opus                    # Code review agents
-  test: sonnet                    # Test-writing agents
-
-# Intelligent model routing (auto-selects haiku/sonnet/opus per task)
-model_routing:
-  enabled: false                  # Set true to enable dynamic routing
-  confidence_threshold: 0.85      # Min confidence before escalating
-  cost_optimization: true         # Prefer cheaper models when confident
-  circuit_breaker: true           # Penalize models that fail repeatedly
-  # agent_overrides:
-  #   security-auditor: opus
-  #   researcher: sonnet
 
 # Status line display
 status_line:
@@ -235,13 +217,12 @@ skills:
 | `gates.context_limit: 200k` | Your model's context window, so the notice quotes a percentage. Unset by default — a hook cannot observe the window, and moflo will not guess one |
 | `hooks.pre_edit: false` | Disable file-edit tracking (skips pre-edit hook) |
 | `hooks.post_edit: false` | Disable edit outcome recording and neural training |
-| `hooks.pre_task: false` | Disable agent routing recommendations before spawn |
+| `hooks.pre_task: false` | Stop recording task starts |
 | `hooks.post_task: false` | Disable task result recording for learning |
 | `hooks.gate: false` | Disable all workflow gates (memory-first, task-create-first) |
-| `hooks.route: false` | Disable intelligent task routing on each prompt |
 | `hooks.stop_hook: false` | Disable session-end persistence and metric export |
 | `hooks.notification: false` | Disable notification hook |
-| `model_routing.enabled: true` | Auto-select haiku/sonnet/opus based on task complexity |
+| `models:`, `model_routing:`, `hooks.route` | Nothing. Older moflo versions wrote these; they are ignored and safe to delete |
 | `status_line.mode: dashboard` | Switch to multi-line status display |
 | `status_line.show_swarm: false` | Hide swarm agent count from status bar |
 | `sandbox.enabled: true` | Wrap bash steps in an OS sandbox (macOS/Linux/WSL) — absolute disable when `false`, regardless of tier |

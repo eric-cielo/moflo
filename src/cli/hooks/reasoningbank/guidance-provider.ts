@@ -7,8 +7,8 @@
  * @module moflo/cli/hooks/reasoningbank/guidance-provider
  */
 
-import { ReasoningBank, GuidanceResult, RoutingResult } from './index.js';
-import type { HookContext, HookEvent, PreEditResult, RouteTaskResult } from '../types.js';
+import { ReasoningBank, GuidanceResult } from './index.js';
+import type { HookContext, HookEvent, PreEditResult } from '../types.js';
 
 /**
  * Official Claude hook output format
@@ -327,41 +327,6 @@ export class GuidanceProvider {
     }
 
     return { decision: 'allow' };
-  }
-
-  /**
-   * Generate task routing guidance
-   * Returns plain text with agent recommendation
-   */
-  async generateRoutingGuidance(task: string): Promise<string> {
-    const routing = await this.reasoningBank.routeTask(task);
-
-    const lines = [
-      `**Recommended Agent**: ${routing.agent}`,
-      `**Confidence**: ${routing.confidence}%`,
-      `**Reasoning**: ${routing.reasoning}`,
-      '',
-    ];
-
-    if (routing.alternatives.length > 0) {
-      lines.push('**Alternatives**:');
-      for (const alt of routing.alternatives) {
-        lines.push(`- ${alt.agent} (${alt.confidence}%)`);
-      }
-      lines.push('');
-    }
-
-    if (routing.historicalPerformance) {
-      lines.push('**Historical Performance**:');
-      lines.push(`- Success rate: ${(routing.historicalPerformance.successRate * 100).toFixed(0)}%`);
-      lines.push(`- Avg quality: ${(routing.historicalPerformance.avgQuality * 100).toFixed(0)}%`);
-      lines.push(`- Similar tasks: ${routing.historicalPerformance.taskCount}`);
-    }
-
-    lines.push('');
-    lines.push(`Use Task tool with subagent_type="${routing.agent}" for optimal results.`);
-
-    return lines.join('\n');
   }
 
   /**

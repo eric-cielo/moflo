@@ -20,7 +20,6 @@ interface SpawnResult {
   status?: string;
   spawned?: boolean;
   model?: string;
-  modelRoutedBy?: string;
   bootstrap?: string;
   error?: string;
 }
@@ -74,19 +73,35 @@ describe('agent_spawn — coordinator-backed', () => {
     }
   });
 
-  it('honors explicit model selection (modelRoutedBy=explicit)', async () => {
-    const result = await spawn({ agentType: 'coder', model: 'opus' });
+  // #1551 — these are the inputs the old selector turned into Haiku, Opus and a
+  // tool that does not exist. The user's chosen model must stand in every case.
+  it.each([
+    ['no task', { agentType: 'architect' }],
+    ['a trivial task', { agentType: 'coder', task: 'fix typo in readme' }],
+    ['a mechanical edit', { agentType: 'coder', task: 'convert var to const in src/index.ts' }],
+    ['a complex task', { agentType: 'coder', task: 'architect a distributed security audit system' }],
+    ['a task inside config', { agentType: 'reviewer', config: { task: 'rename a variable' } }],
+  ])('never picks a model for %s', async (_label, input) => {
+    const result = await spawn(input);
     expect(result.success).toBe(true);
-    expect(result.model).toBe('opus');
-    expect(result.modelRoutedBy).toBe('explicit');
+    for (const field of [
+      'model', 'modelRoutedBy', 'fallbackModel', 'canSkipLLM', 'agentBoosterIntent', 'tier', 'note',
+    ]) {
+      expect(result, field).not.toHaveProperty(field);
+    }
+
+    const live = (await getSwarmCoordinator()).getAgent(result.agentId!);
+    expect(live, 'still registered on the coordinator').toBeDefined();
+    expect(JSON.stringify(live)).not.toMatch(/"model/);
   });
 
-  it('falls back to AGENT_TYPE_MODEL_DEFAULTS when no model/task supplied', async () => {
-    const result = await spawn({ agentType: 'architect' });
-    expect(result.success).toBe(true);
-    expect(result.model).toBe('opus');
-    expect(result.modelRoutedBy).toBe('default');
-  });
+  it.each(['opus', 'haiku', 'claude-some-future-model'])(
+    'keeps the model the caller named: %s',
+    async (model) => {
+      expect((await spawn({ agentType: 'coder', model })).model).toBe(model);
+      expect((await spawn({ agentType: 'coder', config: { model } })).model).toBe(model);
+    },
+  );
 
   it('passes domain through to the coordinator', async () => {
     const result = await spawn({ agentType: 'tester', domain: 'support' });

@@ -268,25 +268,20 @@ function testTaskLifecycle(): DiagTest {
   });
 }
 
-function testHooksRouting(): DiagTest {
-  return () => timed('Hooks Routing', async () => {
+function testHooksTaskStart(): DiagTest {
+  return () => timed('Hooks Task Start', async () => {
     try {
-      const { hooksTools } = await import('../mcp-tools/hooks-tools.js');
-      const tools = hooksTools;
-
-      const routeTool = tools.find(t => t.name === 'hooks_route');
-      if (!routeTool) return { status: 'skip', message: 'hooks_route tool not found' };
-
-      const result = await routeTool.handler({
-        task: 'add user authentication with OAuth',
+      const { hooksPreTask } = await import('../mcp-tools/hooks-tools.js');
+      const taskId = 'diagnose-task';
+      const result = await hooksPreTask.handler({
+        taskId,
+        description: 'add user authentication with OAuth',
       }) as Record<string, unknown>;
 
-      const primary = result?.primaryAgent as Record<string, unknown> | undefined;
-      const agent = primary?.type;
-      const confidence = primary?.confidence;
-
-      if (!agent) return { status: 'fail', message: 'No agent recommendation returned' };
-      return { status: 'pass', message: `Routed to ${agent} (${confidence}% confidence)` };
+      if (result?.taskId !== taskId || !result.complexity) {
+        return { status: 'fail', message: 'Task start was not recorded' };
+      }
+      return { status: 'pass', message: `Task recorded (${result.complexity} complexity)` };
     } catch (err) {
       return { status: 'fail', message: errorDetail(err) };
     }
@@ -450,7 +445,7 @@ export const diagnoseCommand: Command = {
       swarm: [testSwarmLifecycle()],
       hive: [testHiveMindLifecycle()],
       task: [testTaskLifecycle()],
-      hooks: [testHooksRouting()],
+      hooks: [testHooksTaskStart()],
       config: [testConfigShow()],
       neural: [testNeuralStatus()],
       mcp: [testMcpParity()],

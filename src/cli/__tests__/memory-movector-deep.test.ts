@@ -421,34 +421,6 @@ describe('SONA Optimizer', () => {
     });
   });
 
-  describe('getRoutingSuggestion', () => {
-    it('should suggest coder for implementation tasks', () => {
-      const suggestion = optimizer.getRoutingSuggestion('implement a new feature for authentication');
-      expect(suggestion.agent).toBeDefined();
-      expect(suggestion.confidence).toBeGreaterThan(0);
-      expect(suggestion.source).toBeDefined();
-    });
-
-    it('should suggest tester for test tasks', () => {
-      const suggestion = optimizer.getRoutingSuggestion('write unit test coverage for the API');
-      expect(suggestion.agent).toBeDefined();
-      expect(['tester', 'coder', 'reviewer']).toContain(suggestion.agent);
-    });
-
-    it('should fallback to default for unknown tasks', () => {
-      const suggestion = optimizer.getRoutingSuggestion('xyzzy');
-      expect(suggestion.agent).toBe('coder');
-      expect(suggestion.source).toBe('default');
-      expect(suggestion.confidence).toBe(0.3);
-    });
-
-    it('should include alternatives', () => {
-      const suggestion = optimizer.getRoutingSuggestion('implement and test security audit');
-      expect(suggestion.alternatives).toBeDefined();
-      expect(Array.isArray(suggestion.alternatives)).toBe(true);
-    });
-  });
-
   describe('getStats', () => {
     it('should track trajectory processing', () => {
       optimizer.processTrajectoryOutcome({
@@ -1191,150 +1163,6 @@ describe('Graph Analyzer', () => {
 });
 
 // =============================================================================
-// Q-Learning Router
-// =============================================================================
-
-describe('Q-Learning Router', () => {
-  let router: any;
-
-  beforeEach(async () => {
-    const { QLearningRouter } = await import('../movector/q-learning-router.js');
-    router = new QLearningRouter({
-      learningRate: 0.1,
-      gamma: 0.99,
-      explorationInitial: 1.0,
-      explorationFinal: 0.01,
-      explorationDecay: 100,
-      enableReplay: true,
-      replayBufferSize: 50,
-      replayBatchSize: 5,
-      cacheSize: 10,
-      cacheTTL: 60000,
-      autoSaveInterval: 0, // Disable auto-save in tests
-      modelPath: '/tmp/q-learning-test-model.json',
-    });
-  });
-
-  describe('route', () => {
-    it('should return a route decision', () => {
-      const decision = router.route('implement a new user login feature', true);
-      expect(decision.route).toBeDefined();
-      expect(typeof decision.confidence).toBe('number');
-      expect(Array.isArray(decision.qValues)).toBe(true);
-      expect(Array.isArray(decision.alternatives)).toBe(true);
-    });
-
-    it('should use cache for non-explore queries', () => {
-      router.route('write unit tests', false);
-      router.route('write unit tests', false);
-      const stats = router.getStats();
-      expect(stats.cacheHits + stats.cacheMisses).toBeGreaterThan(0);
-    });
-  });
-
-  describe('update', () => {
-    it('should return TD error on update', () => {
-      const tdError = router.update('implement feature', 'coder', 1.0);
-      expect(typeof tdError).toBe('number');
-    });
-
-    it('should return 0 for unknown action', () => {
-      const tdError = router.update('implement feature', 'nonexistent-agent', 1.0);
-      expect(tdError).toBe(0);
-    });
-
-    it('should decrease epsilon over updates', () => {
-      const initialEpsilon = router.getStats().epsilon;
-      for (let i = 0; i < 20; i++) {
-        router.update(`task ${i}`, 'coder', 1.0);
-      }
-      const newEpsilon = router.getStats().epsilon;
-      expect(newEpsilon).toBeLessThan(initialEpsilon);
-    });
-
-    it('should populate replay buffer', () => {
-      for (let i = 0; i < 10; i++) {
-        router.update(`task ${i}`, 'coder', Math.random());
-      }
-      const stats = router.getStats();
-      expect(stats.replayBufferSize).toBe(10);
-      expect(stats.totalExperiences).toBe(10);
-    });
-  });
-
-  describe('reset', () => {
-    it('should clear Q-table and all buffers', () => {
-      router.update('task', 'coder', 1.0);
-      router.route('test', false);
-      router.reset();
-      const stats = router.getStats();
-      expect(stats.qTableSize).toBe(0);
-      expect(stats.replayBufferSize).toBe(0);
-      expect(stats.cacheSize).toBe(0);
-      expect(stats.totalExperiences).toBe(0);
-    });
-  });
-
-  describe('invalidateCache', () => {
-    it('should clear route cache', () => {
-      router.route('task', false);
-      router.invalidateCache();
-      expect(router.getStats().cacheSize).toBe(0);
-    });
-  });
-
-  describe('export / import', () => {
-    it('should export and import Q-table', async () => {
-      router.update('implement feature', 'coder', 1.0);
-      router.update('write tests', 'tester', 0.8);
-      const exported = router.export();
-      expect(Object.keys(exported).length).toBeGreaterThan(0);
-
-      const mod = await import('../movector/q-learning-router.js');
-      const newRouter = new mod.QLearningRouter();
-      newRouter.import(exported);
-      expect(newRouter.getStats().qTableSize).toBe(Object.keys(exported).length);
-    });
-  });
-
-  describe('getStats', () => {
-    it('should return comprehensive statistics', () => {
-      const stats = router.getStats();
-      expect(typeof stats.updateCount).toBe('number');
-      expect(typeof stats.qTableSize).toBe('number');
-      expect(typeof stats.epsilon).toBe('number');
-      expect(typeof stats.avgTDError).toBe('number');
-      expect(typeof stats.cacheHitRate).toBe('number');
-      expect(typeof stats.replayBufferSize).toBe('number');
-    });
-  });
-
-  describe('convergence behavior', () => {
-    it('should learn to prefer rewarded routes', () => {
-      // Train coder for "implement" tasks repeatedly
-      for (let i = 0; i < 50; i++) {
-        router.update('implement new feature module', 'coder', 1.0);
-      }
-      // Exploit mode should prefer coder
-      const decision = router.route('implement new feature module', false);
-      expect(decision.route).toBeDefined();
-      // The Q-value for coder should be highest for similar contexts
-      const coderIdx = 0; // coder is index 0 in ROUTE_NAMES
-      expect(decision.qValues[coderIdx]).toBeGreaterThan(0);
-    });
-  });
-
-  describe('createQLearningRouter factory', () => {
-    it('should create router with defaults', async () => {
-      const { createQLearningRouter } = await import('../movector/q-learning-router.js');
-      const r = createQLearningRouter();
-      expect(r).toBeDefined();
-      expect(r.getStats().qTableSize).toBe(0);
-    });
-  });
-});
-
-// =============================================================================
 // Service Layer: Registry API
 // =============================================================================
 
@@ -1388,11 +1216,9 @@ describe('MoVector Index', () => {
     expect(movector.ASTAnalyzer).toBeDefined();
     expect(movector.DiffClassifier).toBeDefined();
     expect(movector.CoverageRouter).toBeDefined();
-    expect(movector.QLearningRouter).toBeDefined();
     expect(movector.createASTAnalyzer).toBeDefined();
     expect(movector.createDiffClassifier).toBeDefined();
     expect(movector.createCoverageRouter).toBeDefined();
-    expect(movector.createQLearningRouter).toBeDefined();
   });
 
   it('should export factory functions', async () => {
@@ -1400,7 +1226,6 @@ describe('MoVector Index', () => {
     expect(typeof movector.createASTAnalyzer).toBe('function');
     expect(typeof movector.createDiffClassifier).toBe('function');
     expect(typeof movector.createCoverageRouter).toBe('function');
-    expect(typeof movector.createQLearningRouter).toBe('function');
   });
 
   it('should export isMovectorAvailable', async () => {
@@ -1494,35 +1319,6 @@ describe('Edge Cases', () => {
       };
       const result = cr.route(coverage, ['src/auth.ts']);
       expect(result.targetFiles).toContain('src/auth.ts');
-    });
-  });
-
-  describe('Q-Learning exploration decay types', () => {
-    it('should support linear decay', async () => {
-      const { QLearningRouter } = await import('../movector/q-learning-router.js');
-      const r = new QLearningRouter({
-        explorationDecayType: 'linear',
-        explorationInitial: 1.0,
-        explorationFinal: 0.1,
-        explorationDecay: 10,
-        autoSaveInterval: 0,
-      });
-      for (let i = 0; i < 10; i++) r.update('task', 'coder', 1.0);
-      expect(r.getStats().epsilon).toBeLessThan(1.0);
-    });
-
-    it('should support cosine decay', async () => {
-      const { QLearningRouter } = await import('../movector/q-learning-router.js');
-      const r = new QLearningRouter({
-        explorationDecayType: 'cosine',
-        explorationInitial: 1.0,
-        explorationFinal: 0.1,
-        explorationDecay: 10,
-        autoSaveInterval: 0,
-      });
-      for (let i = 0; i < 5; i++) r.update('task', 'coder', 1.0);
-      expect(r.getStats().epsilon).toBeLessThan(1.0);
-      expect(r.getStats().epsilon).toBeGreaterThan(0);
     });
   });
 

@@ -47,7 +47,6 @@ const ALLOWLIST: Record<string, string> = {
   'moflodb_pattern-search': 'expert API: ReasoningBank pattern search',
   'moflodb_feedback': 'expert API: RVF feedback signal recording',
   'moflodb_causal-edge': 'expert API: causal-graph edge mgmt',
-  'moflodb_route': 'expert API: semantic route resolution',
   'moflodb_session-start': 'expert API: bridge session lifecycle',
   'moflodb_session-end': 'expert API: bridge session lifecycle',
   'moflodb_hierarchical-store': 'expert API: hierarchical memory write',
@@ -55,7 +54,6 @@ const ALLOWLIST: Record<string, string> = {
   'moflodb_consolidate': 'expert API: EWC++ consolidation',
   'moflodb_batch': 'expert API: batch insert on the bridge',
   'moflodb_context-synthesize': 'expert API: context synthesis',
-  'moflodb_semantic-route': 'expert API: semantic routing',
 
   // aidefence_* — wraps the active aidefence module. Wired into the security
   // stack via direct imports; the MCP exposure is the public surface for
@@ -69,7 +67,6 @@ const ALLOWLIST: Record<string, string> = {
 
   // Tools advertised in the CLAUDE.md fragment shipped to consumers via
   // moflo-init.ts. The documented call site IS the consumer.
-  'hooks_route': 'advertised in moflo-init.ts CLAUDE.md fragment as consumer API',
   'hooks_pre-task': 'advertised in moflo-init.ts CLAUDE.md fragment as consumer API',
   'hooks_post-task': 'advertised in moflo-init.ts CLAUDE.md fragment as consumer API',
 
@@ -154,6 +151,7 @@ interface CorpusEntry { path: string; content: string }
 
 const MAX_FILE_BYTES = 1 << 20; // 1 MB — real refs are short identifiers
 const SKIP_BASENAMES = new Set(['package-lock.json']);
+const GENERATED_GUIDANCE_DIR = join(REPO_ROOT, '.claude', 'guidance');
 
 function buildCorpus(): CorpusEntry[] {
   const entries: CorpusEntry[] = [];
@@ -181,6 +179,10 @@ function buildCorpus(): CorpusEntry[] {
         walk(full);
       } else if (st.isFile()) {
         if (SKIP_BASENAMES.has(e)) continue;
+        // .claude/guidance/*.md is a gitignored copy the launcher makes from the
+        // INSTALLED moflo, so here it lags the source until the next release.
+        // The source it copies, shipped/, is scanned.
+        if (dir === GENERATED_GUIDANCE_DIR) continue;
         if (st.size > MAX_FILE_BYTES) continue;
         if (full.endsWith('mcp-tools-deep.test.ts')) continue;
         if (full.endsWith('mcp-tools-drift-guard.test.ts')) continue;

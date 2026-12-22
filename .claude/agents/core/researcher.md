@@ -1,7 +1,7 @@
 ---
 name: researcher
 color: "#9B59B6"
-description: Deep research and information gathering specialist
+description: Investigates how something works and reports back. Use for tracing existing code, comparing libraries or approaches, and gathering facts before a decision. Does not change code.
 ---
 
 ## Operating context (moflo)

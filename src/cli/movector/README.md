@@ -6,7 +6,7 @@ Repository: https://github.com/eric-cielo/moflo
 
 ## Overview
 
-MoFlo's movector module provides a high-performance vector database for Node.js with automatic native/WASM fallback. It provides self-learning intelligence for Claude Code with Q-learning optimization, vector memory, and automatic agent routing.
+MoFlo's movector module provides a high-performance vector database for Node.js with automatic native/WASM fallback. It provides self-learning intelligence for Claude Code with vector memory.
 
 ## Installation
 
@@ -26,88 +26,7 @@ claude mcp add moflo-mcp -- flo mcp-server
 
 ## Hooks API Reference
 
-The hooks API provides 30+ MCP tools for intelligent agent routing, code analysis, and self-learning capabilities.
-
-### Core Routing Functions
-
-#### `hooks_route`
-
-Routes a task to the best agent based on learned patterns.
-
-**Input Parameters:**
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `task` | string | Yes | Task description to route |
-| `file` | string | No | File path for context-aware routing |
-
-**Return Type:**
-```typescript
-interface RouteResult {
-  success: boolean;
-  task: string;
-  file?: string;
-  agent: string;           // Recommended agent (e.g., "typescript-developer")
-  confidence: number;      // Confidence score 0.0-1.0
-  reason: string;          // Explanation for routing decision
-  alternates?: string[];   // Alternative agent suggestions
-  sonaPatterns?: number;   // Number of SONA patterns used (if engine enabled)
-  engineRouted?: boolean;  // Whether full engine was used
-}
-```
-
-**Example Usage:**
-```javascript
-// MCP Tool Call
-const result = await mcp.call('hooks_route', {
-  task: 'implement user authentication',
-  file: 'src/auth/login.ts'
-});
-
-// CLI Usage
-flo hooks route "implement user login"
-```
-
-**Error Handling:**
-- Returns default agent mapping if no patterns learned
-- Falls back to file extension-based routing if task unclear
-
----
-
-#### `hooks_route_enhanced`
-
-Enhanced routing using AST complexity, coverage, and diff analysis signals.
-
-**Input Parameters:**
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `task` | string | Yes | Task description |
-| `file` | string | No | File context for analysis |
-
-**Return Type:**
-```typescript
-interface EnhancedRouteResult {
-  success: boolean;
-  agent: string;
-  confidence: number;
-  signals: {
-    complexity?: number;    // Cyclomatic complexity
-    coverage?: number;      // Test coverage percentage
-    riskScore?: number;     // Change risk assessment
-    diffCategory?: string;  // feature/bugfix/refactor
-  };
-  explanation: string;
-}
-```
-
-**Example Usage:**
-```javascript
-const result = await mcp.call('hooks_route_enhanced', {
-  task: 'refactor authentication module',
-  file: 'src/auth/handlers.ts'
-});
-```
-
----
+The hooks API provides 30+ MCP tools for code analysis, and self-learning capabilities.
 
 ### AST Analysis Functions
 
@@ -616,7 +535,6 @@ const clusters = graph.louvainCommunities(g);
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `RUVECTOR_INTELLIGENCE_ENABLED` | `true` | Enable/disable intelligence |
-| `RUVECTOR_LEARNING_RATE` | `0.1` | Q-learning rate (0.0-1.0) |
 | `RUVECTOR_MEMORY_BACKEND` | `rvlite` | Memory storage backend |
 | `INTELLIGENCE_MODE` | `treatment` | A/B testing mode |
 
@@ -645,7 +563,6 @@ flo hooks graph-cluster <files> --method louvain
 # Memory
 flo hooks remember "context" -t project
 flo hooks recall "query"
-flo hooks route "task description"
 
 # Stats and export
 flo hooks stats

@@ -55,7 +55,7 @@ const commandLoaders: Record<string, CommandLoader> = {
   doctor: () => import('./doctor.js'),
   // Analysis Commands
   analyze: () => import('./analyze.js'),
-  // Q-Learning Routing Commands
+  // Retired (#1551) — says so and exits
   route: () => import('./route.js'),
   // Progress Commands
   progress: () => import('./progress.js'),
@@ -301,7 +301,6 @@ export const commandsByCategory = {
   ],
   analysis: [
     analyzeCommand,
-    routeCommand,
     progressCommand,
   ],
   management: [

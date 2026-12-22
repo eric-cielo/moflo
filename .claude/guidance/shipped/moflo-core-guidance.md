@@ -116,7 +116,7 @@ Moflo ships its own guidance files inside the package. When installed as a depen
 - **HNSW:** Enabled
 - **Neural:** Enabled
 
-For the full `moflo.yaml` schema, gate toggles, model routing, and sandbox config, see `.claude/guidance/moflo-yaml-reference.md`. For the catalog of commands, agents, hooks, and consensus topologies these defaults shape, see `.claude/guidance/moflo-cli-reference.md`.
+For the full `moflo.yaml` schema, gate toggles, and sandbox config, see `.claude/guidance/moflo-yaml-reference.md`. For the catalog of commands, agents, hooks, and consensus topologies these defaults shape, see `.claude/guidance/moflo-cli-reference.md`.
 
 ---
 

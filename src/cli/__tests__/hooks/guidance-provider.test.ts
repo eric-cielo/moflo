@@ -374,38 +374,6 @@ describe('GuidanceProvider', () => {
     });
   });
 
-  describe('generateRoutingGuidance', () => {
-    it('should recommend security-auditor for security tasks', async () => {
-      const guidance = await provider.generateRoutingGuidance(
-        'Fix authentication security vulnerability'
-      );
-
-      expect(guidance).toContain('security-auditor');
-      expect(guidance).toContain('Confidence');
-    });
-
-    it('should recommend tester for testing tasks', async () => {
-      const guidance = await provider.generateRoutingGuidance(
-        'Write unit tests with mock dependencies'
-      );
-
-      expect(guidance).toContain('tester');
-    });
-
-    it('should include alternatives', async () => {
-      const guidance = await provider.generateRoutingGuidance('Implement new feature');
-
-      expect(guidance).toContain('Alternatives');
-    });
-
-    it('should include usage instructions', async () => {
-      const guidance = await provider.generateRoutingGuidance('Any task');
-
-      expect(guidance).toContain('Task tool');
-      expect(guidance).toContain('subagent_type');
-    });
-  });
-
   describe('generateStopCheck', () => {
     it('should allow stopping when patterns are consolidated', async () => {
       const result = await provider.generateStopCheck();

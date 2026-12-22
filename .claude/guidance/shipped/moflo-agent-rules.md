@@ -42,7 +42,6 @@ Full protocol: `.claude/guidance/moflo-memory-protocol.md`. Don't retrieve every
 |------|---------|
 | `mcp__moflo__memory_search` | Semantic search with domain-aware embeddings (preferred) |
 | `mcp__moflo__memory_store` | Store patterns with auto-vectorization |
-| `mcp__moflo__hooks_route` | Get agent routing suggestions |
 
 **CLI fallback** when MCP is unavailable:
 

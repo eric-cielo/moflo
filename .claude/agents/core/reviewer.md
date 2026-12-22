@@ -1,7 +1,7 @@
 ---
 name: reviewer
 color: "#E74C3C"
-description: Code review and quality assurance specialist
+description: Reviews a specific change, such as a diff or pull request, for bugs, security problems, and readability. Use after code is written and before it merges.
 ---
 
 ## Operating context (moflo)

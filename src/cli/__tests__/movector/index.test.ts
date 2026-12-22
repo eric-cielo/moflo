@@ -8,11 +8,9 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   isMovectorAvailable,
   getMovectorVersion,
-  createQLearningRouter,
   createASTAnalyzer,
   createDiffClassifier,
   createCoverageRouter,
-  QLearningRouter,
   ASTAnalyzer,
   DiffClassifier,
   CoverageRouter,
@@ -55,12 +53,6 @@ describe('MoVector Module Exports', () => {
   });
 
   describe('Factory Functions', () => {
-    it('should export createQLearningRouter', () => {
-      expect(typeof createQLearningRouter).toBe('function');
-      const router = createQLearningRouter();
-      expect(router).toBeInstanceOf(QLearningRouter);
-    });
-
     it('should export createASTAnalyzer', () => {
       expect(typeof createASTAnalyzer).toBe('function');
       const analyzer = createASTAnalyzer();
@@ -119,12 +111,6 @@ describe('MoVector Module Exports', () => {
   });
 
   describe('Class Exports', () => {
-    it('should export QLearningRouter class', () => {
-      expect(QLearningRouter).toBeDefined();
-      const router = new QLearningRouter();
-      expect(router).toBeInstanceOf(QLearningRouter);
-    });
-
     it('should export ASTAnalyzer class', () => {
       expect(ASTAnalyzer).toBeDefined();
       const analyzer = new ASTAnalyzer();
@@ -282,46 +268,6 @@ export function createUser(name: string) {
     });
   });
 
-  describe('Q-Learning Task Routing Pipeline', () => {
-    it('should learn and improve routing decisions', async () => {
-      const router = createQLearningRouter({
-        explorationInitial: 0.1, // Low exploration for predictable tests
-      });
-      
-      // Train the router with feedback
-      router.update('implement user authentication', 'coder', 10.0);
-      router.update('write unit tests for auth', 'tester', 10.0);
-      router.update('review security of auth module', 'reviewer', 10.0);
-      router.update('design database schema', 'architect', 10.0);
-      
-      // After training, router should make informed decisions
-      const coderDecision = router.route('implement new feature', false);
-      const testerDecision = router.route('write tests for feature', false);
-      
-      expect(coderDecision.confidence).toBeGreaterThan(0);
-      expect(testerDecision.confidence).toBeGreaterThan(0);
-      expect(coderDecision.alternatives.length).toBeGreaterThan(0);
-    });
-
-    it('should persist and restore learning', () => {
-      const router1 = createQLearningRouter();
-      
-      // Train router 1
-      router1.update('task1', 'coder', 10.0);
-      router1.update('task2', 'tester', 8.0);
-      
-      // Export state
-      const exported = router1.export();
-      
-      // Create new router and import
-      const router2 = createQLearningRouter();
-      router2.import(exported);
-      
-      // Verify state was restored
-      expect(router2.getStats().qTableSize).toBe(router1.getStats().qTableSize);
-    });
-  });
-
   describe('Combined Pipeline', () => {
     it('should use multiple analyzers together', () => {
       // 1. Analyze code structure
@@ -367,17 +313,11 @@ export function processOrder(order: Order) {
 
       const coverageResult = coverageRouter.route(coverageReport);
 
-      // 4. Route to appropriate agent
-      const qRouter = createQLearningRouter();
-      qRouter.update('write tests for order processing', 'tester', 10.0);
-      const routeDecision = qRouter.route('add tests for order.ts', false);
-
       // Verify integration
       expect(astAnalysis.functions.length).toBeGreaterThan(0);
       expect(mockAnalysisResult.graph.nodes.size).toBeGreaterThan(0);
       expect(dotOutput).toContain('digraph');
       expect(coverageResult.targetFiles.length).toBeGreaterThan(0);
-      expect(routeDecision.route).toBeDefined();
     });
   });
 });
@@ -408,9 +348,6 @@ describe('Error Handling', () => {
 
     const coverageRouter = createCoverageRouter();
     expect(() => coverageRouter.parseCoverage({}, 'json')).not.toThrow();
-
-    const qRouter = createQLearningRouter();
-    expect(() => qRouter.route('')).not.toThrow();
   });
 
   it('should handle malformed data gracefully', () => {

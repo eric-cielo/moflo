@@ -43,7 +43,7 @@ export interface HooksConfig {
   preToolUse: boolean;
   /** Enable PostToolUse hooks */
   postToolUse: boolean;
-  /** Enable UserPromptSubmit for routing */
+  /** Enable UserPromptSubmit for prompt reminders */
   userPromptSubmit: boolean;
   /** Enable SessionStart hooks */
   sessionStart: boolean;

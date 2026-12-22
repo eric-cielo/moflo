@@ -10,8 +10,6 @@ import type {
   PreEditResult,
   PostEditInput,
   PostEditResult,
-  RouteTaskInput,
-  RouteTaskResult,
   MetricsQueryInput,
   MetricsQueryResult,
 } from '../types.js';
@@ -55,11 +53,6 @@ export const preEditTool: MCPTool = {
         description: 'Include file context in response',
         default: true,
       },
-      includeSuggestions: {
-        type: 'boolean',
-        description: 'Include agent suggestions',
-        default: true,
-      },
     },
     required: ['filePath'],
   },
@@ -67,7 +60,6 @@ export const preEditTool: MCPTool = {
     const filePath = input.filePath as string;
     const operation = (input.operation as string) || 'modify';
     const includeContext = input.includeContext !== false;
-    const includeSuggestions = input.includeSuggestions !== false;
 
     const result: PreEditResult = {
       filePath,
@@ -81,17 +73,6 @@ export const preEditTool: MCPTool = {
         relatedFiles: [],
         similarPatterns: [],
       };
-    }
-
-    if (includeSuggestions) {
-      result.suggestions = [
-        {
-          agent: 'coder',
-          suggestion: `Use standard patterns for ${operation} operation`,
-          confidence: 0.85,
-          rationale: 'Based on file type and historical patterns',
-        },
-      ];
     }
 
     return result;
@@ -145,65 +126,6 @@ export const postEditTool: MCPTool = {
       recordedAt: new Date().toISOString(),
       patternId: success ? generateId('pattern') : undefined,
     };
-  },
-};
-
-/**
- * Route task MCP tool
- */
-export const routeTaskTool: MCPTool = {
-  name: 'hooks/route',
-  description: 'Route a task to the optimal agent based on learned patterns.',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      task: {
-        type: 'string',
-        description: 'Task description to route',
-      },
-      context: {
-        type: 'string',
-        description: 'Additional context for routing',
-      },
-      preferredAgents: {
-        type: 'array',
-        items: { type: 'string' },
-        description: 'List of preferred agents',
-      },
-      constraints: {
-        type: 'object',
-        description: 'Routing constraints',
-      },
-      includeExplanation: {
-        type: 'boolean',
-        description: 'Include explanation for routing decision',
-        default: true,
-      },
-    },
-    required: ['task'],
-  },
-  handler: async (input: Record<string, unknown>): Promise<RouteTaskResult> => {
-    const task = input.task as string;
-    const includeExplanation = input.includeExplanation !== false;
-
-    // Simple keyword-based routing (real implementation uses ReasoningBank)
-    const agent = routeTaskToAgent(task);
-
-    const result: RouteTaskResult = {
-      task,
-      recommendedAgent: agent.name,
-      confidence: agent.confidence,
-      alternativeAgents: agent.alternatives,
-    };
-
-    if (includeExplanation) {
-      result.explanation = agent.explanation;
-      result.reasoning = {
-        factors: agent.factors,
-      };
-    }
-
-    return result;
   },
 };
 
@@ -441,7 +363,6 @@ export const statuslineTool: MCPTool = {
 export const hooksMCPTools: MCPTool[] = [
   preEditTool,
   postEditTool,
-  routeTaskTool,
   metricsTool,
   preCommandTool,
   postCommandTool,
@@ -474,86 +395,6 @@ function getFileType(filePath: string): string {
     yml: 'yaml',
   };
   return typeMap[ext] || 'unknown';
-}
-
-function routeTaskToAgent(task: string): {
-  name: string;
-  confidence: number;
-  alternatives: Array<{ agent: string; confidence: number }>;
-  explanation: string;
-  factors: Array<{ factor: string; weight: number; value: number }>;
-} {
-  const taskLower = task.toLowerCase();
-
-  // Security-related tasks
-  if (taskLower.includes('security') || taskLower.includes('auth') || taskLower.includes('cve')) {
-    return {
-      name: 'security-auditor',
-      confidence: 0.92,
-      alternatives: [
-        { agent: 'coder', confidence: 0.78 },
-        { agent: 'reviewer', confidence: 0.75 },
-      ],
-      explanation: 'Task involves security considerations, routing to security-auditor.',
-      factors: [
-        { factor: 'keyword_match', weight: 0.4, value: 0.95 },
-        { factor: 'historical_success', weight: 0.3, value: 0.88 },
-        { factor: 'agent_availability', weight: 0.3, value: 0.93 },
-      ],
-    };
-  }
-
-  // Testing tasks
-  if (taskLower.includes('test') || taskLower.includes('spec') || taskLower.includes('coverage')) {
-    return {
-      name: 'tester',
-      confidence: 0.89,
-      alternatives: [
-        { agent: 'coder', confidence: 0.72 },
-        { agent: 'reviewer', confidence: 0.68 },
-      ],
-      explanation: 'Task involves testing, routing to tester agent.',
-      factors: [
-        { factor: 'keyword_match', weight: 0.4, value: 0.90 },
-        { factor: 'historical_success', weight: 0.3, value: 0.87 },
-        { factor: 'agent_availability', weight: 0.3, value: 0.91 },
-      ],
-    };
-  }
-
-  // Review tasks
-  if (taskLower.includes('review') || taskLower.includes('check') || taskLower.includes('audit')) {
-    return {
-      name: 'reviewer',
-      confidence: 0.87,
-      alternatives: [
-        { agent: 'coder', confidence: 0.70 },
-        { agent: 'tester', confidence: 0.65 },
-      ],
-      explanation: 'Task involves review, routing to reviewer agent.',
-      factors: [
-        { factor: 'keyword_match', weight: 0.4, value: 0.88 },
-        { factor: 'historical_success', weight: 0.3, value: 0.85 },
-        { factor: 'agent_availability', weight: 0.3, value: 0.88 },
-      ],
-    };
-  }
-
-  // Default to coder
-  return {
-    name: 'coder',
-    confidence: 0.80,
-    alternatives: [
-      { agent: 'reviewer', confidence: 0.65 },
-      { agent: 'tester', confidence: 0.60 },
-    ],
-    explanation: 'General development task, routing to coder agent.',
-    factors: [
-      { factor: 'default_routing', weight: 0.5, value: 0.80 },
-      { factor: 'historical_success', weight: 0.3, value: 0.78 },
-      { factor: 'agent_availability', weight: 0.2, value: 0.82 },
-    ],
-  };
 }
 
 function assessCommandRisk(command: string): {

@@ -193,16 +193,6 @@
    "notes": "One-time DB schema migration — #981 Layer 4, runs pre-boot"
   },
   {
-   "file": "src/cli/commands/route.ts",
-   "classification": "in-daemon",
-   "notes": "Q-learning router export — not a moflo.db write; classified for completeness"
-  },
-  {
-   "file": "src/cli/movector/q-learning-router.ts",
-   "classification": "in-daemon",
-   "notes": "Q-learning serialization — not moflo.db; classified for completeness"
-  },
-  {
    "file": "src/cli/services/embeddings-migration.ts",
    "classification": "daemon-offline",
    "notes": "Launcher pre-boot via runEmbeddingsMigrationIfNeeded — S2 guarantees no stale daemon during this phase"

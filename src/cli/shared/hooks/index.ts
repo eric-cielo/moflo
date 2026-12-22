@@ -87,7 +87,6 @@ export {
 export type {
   PreTaskHookResult,
   PostTaskHookResult,
-  AgentSuggestion,
   TaskPattern,
   TaskOutcome,
   LearningUpdate,

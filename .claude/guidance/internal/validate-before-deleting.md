@@ -48,7 +48,7 @@ A reference is load-bearing when **removing it or removing what it points to cha
 | Reference | Load-bearing? |
 |-----------|---------------|
 | `subagent_type: 'security-architect'` in code | yes — Claude can't spawn the agent if the file is gone |
-| `'<name>': 'opus'` in `mcp-tools/agent-tools.ts` model-routing map | yes — moflo routing falls through to a default that may be wrong |
+| `'<name>'` in the `ALLOWED_AGENT_TYPES` set in `mcp-tools/agent-tools.ts` | yes — `agent_spawn` accepts a type nobody can run |
 | `value: '<name>'` in agent picker UI registration | yes — the picker dies if the SKILL.md the picker links to is missing |
 | Markdown comment `<!-- previously called X -->` referencing a deleted X | no — purely historical |
 | Doc text "see also: X" with no clickable path | no (but worth fixing for clarity) |

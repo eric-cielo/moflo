@@ -35,4 +35,3 @@ export const TOOL_HIVE_MIND_MEMORY = 'hive-mind_memory' as const;
 
 // Hooks tools
 export const TOOL_HOOKS_INTELLIGENCE_RESET = 'hooks_intelligence-reset' as const;
-export const TOOL_HOOKS_MODEL_OUTCOME = 'hooks_model-outcome' as const;

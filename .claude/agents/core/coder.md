@@ -1,7 +1,7 @@
 ---
 name: coder
 color: "#FF6B35"
-description: Implementation specialist for writing clean, efficient code
+description: Writes and changes application code. Use for implementing a feature, fixing a bug, or refactoring when no more specific development agent fits.
 ---
 
 ## Operating context (moflo)

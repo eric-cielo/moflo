@@ -1,6 +1,6 @@
 ---
 name: "api-docs"
-description: "Expert agent for creating and maintaining OpenAPI/Swagger documentation"
+description: Writes and updates OpenAPI/Swagger specifications and API reference docs. Use when endpoints change or an API is undocumented.
 color: "indigo"
 ---
 

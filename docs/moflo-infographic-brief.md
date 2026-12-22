@@ -8,7 +8,7 @@
 
 **MoFlo makes Claude Code remember what it learns, check what it knows before exploring, and get smarter over time — automatically, and 100% locally.**
 
-Sub-headline: *An opinionated AI-agent orchestration toolkit for Claude Code. `npm install`, `flo init`, restart — memory, indexing, gates, and routing are all live.*
+Sub-headline: *An opinionated AI-agent orchestration toolkit for Claude Code. `npm install`, `flo init`, restart — memory, indexing and gates are all live.*
 
 ## The elevator pitch (2 sentences)
 
@@ -23,7 +23,7 @@ MoFlo is a self-contained toolkit that plugs into Anthropic's Claude Code and up
 | 🧠 **Remembers** | Knowledge persists across sessions — patterns learned Monday are available Friday. |
 | 🔍 **Knows your codebase** | Your docs, code, and tests are indexed by *meaning*, searchable instantly. |
 | 🚦 **Stops waste** | Gates force "check what you know first" before blind file exploration. |
-| 📈 **Gets smarter** | Task outcomes feed back into routing — it improves with use. |
+| 📈 **Gets smarter** | Lessons from each session are kept and searchable in the next. |
 | 🔒 **Fully local** | No cloud, no API keys, no external services. Runs entirely on your machine. |
 | 💻 **Cross-platform** | Identical behavior on macOS, Linux, and Windows. |
 
@@ -54,73 +54,55 @@ Claude Code hooks fire on every tool call and create a feedback loop that blocks
 | **Memory-first** | Must search memory before Glob / Grep / reading guidance files. |
 | **TaskCreate-first** | Must register a task before spawning a sub-agent (stops runaway agent sprawl). |
 | **Context tracking** | Warns as the context window depletes: FRESH → MODERATE → DEPLETED → CRITICAL. |
-| **Routing** | Recommends the right agent type + model tier per prompt. |
 - **Smart:** simple directives ("commit", "yes") skip the gate; real tasks are enforced.
 - **Escape hatch:** prefix a prompt with `@@` to bypass for one turn.
 
-### 4. 🧭 Learned & Semantic Routing
-**Hook:** *The right agent for the job — and it learns which one that is.*
-MoFlo ships **12 built-in task patterns** (security-task → security-architect, testing-task → tester, bugfix-task → coder, etc.) and matches prompts to them with HNSW vector similarity, returning a ranked recommendation with confidence scores. **Every successful task outcome is recorded and fed back**, so routing sharpens over time and persists across sessions.
-- **Commands:** `flo hooks route --task "..."` · `flo hooks patterns` · `flo hooks transfer` (move learning between projects).
-
-### 5. 🎯 Model Selection (cost-aware)
-**Hook:** *Haiku for typos, Opus for architecture — automatically.*
-Optional intelligent model routing analyzes each task's complexity and picks the cheapest capable model:
-| Complexity | Model | Example |
-|---|---|---|
-| Low | **Haiku** | typos, renames, config, formatting |
-| Medium | **Sonnet** | features, tests, bug fixes |
-| High | **Opus** | architecture, security audits, complex debugging |
-- A **circuit breaker** penalizes a model that fails a task and escalates to a more capable one.
-- Pin critical agents (e.g. `security-architect: opus`) even when routing is on.
-- Default is *static* preference (predictable); enable with `model_routing.enabled: true`.
-
-### 6. 🌱 Learning From Your Sessions (Reflection)
+### 4. 🌱 Learning From Your Sessions (Reflection)
 **Hook:** *Every hard-won lesson becomes durable, searchable memory.*
 Lessons — reusable patterns, gotchas, decisions + rationale — land in the `learnings` namespace, embedded and semantically searchable in every future session. Two paths:
 - **`/meditate`** — deliberate, curated retrospective you trigger at end of work.
 - **Auto-meditate** — always-on background pass that distills durable lessons automatically (ships on by default, reuses your existing session, no extra API key).
 
-### 7. 🤖 Full Learning Stack (wired up out of the box)
+### 5. 🤖 Full Learning Stack (wired up out of the box)
 **Hook:** *A real adaptive-learning engine — local, no GPU, no API keys.*
 All configured and functional from `flo init`:
 - **SONA** (Self-Optimizing Neural Architecture) — learns from task trajectories.
 - **MicroLoRA** — lightweight rank-2 weight adaptations from successful patterns (fine-grained adaptation without full retraining).
 - **EWC++** (Elastic Weight Consolidation) — prevents catastrophic forgetting across sessions.
-- **ReasoningBank** — semantic routing from learned patterns.
+- **ReasoningBank** — learned patterns, searchable by meaning.
 - **HNSW** vector search + **trajectory persistence** across sessions.
 
-### 8. ⚡ The `flo` CLI + Semantic Search
+### 6. ⚡ The `flo` CLI + Semantic Search
 **Hook:** *One command wires it all up; the rest runs itself.*
 - **`flo init`** — scans your project, detects guidance/code/test dirs and languages, generates `moflo.yaml`, hooks, the `/flo` skill, and a CLAUDE.md section. One-time setup.
 - **`flo-search`** — semantic search CLI.
 - **`flo healer`** (alias `flo doctor`) — **38 parallel health checks**; `--fix` auto-repairs (memory DB, daemon, config, MCP, zombie processes).
 - **9 bin entries** ship with the npm package (`flo`, `moflo`, `flo-search`, `flo-codemap`, `flo-embeddings`, `flo-index`, `flo-testmap`, etc.).
 
-### 9. ✨ Spells (declarative automations)
+### 7. ✨ Spells (declarative automations)
 **Hook:** *Reproducible local automation as reviewable YAML.*
 Multi-step automations composed of pluggable step commands — shell, agent spawns, conditionals, loops, memory ops, browser automation, GitHub/IMAP/Outlook/Slack/MCP integrations. **Deterministic, reviewable, replayable.**
 - **Least-privilege security:** each step declares capabilities (`shell`, `net`, `fs:read`, `fs:write`, `credentials`, `browser`, `agent`); undeclared access is rejected. Bash steps run in an OS sandbox (**Docker / bwrap / sandbox-exec / none**), network-off by default, with a destructive-command checker (blocks `rm -rf /`, unscoped force-push, etc.).
 - **Scheduling:** cron, interval, or one-time — the daemon polls once a minute. No external cron.
 - **Command:** `flo spell cast` · build them with the `/spell-builder` skill.
 
-### 10. 🐝 Swarm & Hive-Mind Orchestration
+### 8. 🐝 Swarm & Hive-Mind Orchestration
 **Hook:** *Multi-agent coordination — queen/worker hierarchy and consensus.*
 Headline orchestration surface: `flo swarm`, `flo hive-mind`, and MCP tools (`swarm_*`, `agent_*`, `task_*`, `hive-mind_*`). Coordinated multi-agent execution with a queen/worker hierarchy and consensus-based decisions. Accessible from `/flo`: `-s` (swarm mode) and `-h` (hive-mind mode).
 
-### 11. 🎫 The `/flo` Skill (GitHub issue execution)
+### 9. 🎫 The `/flo` Skill (GitHub issue execution)
 **Hook:** *An issue number in; a tested PR out.*
 Drives a full pipeline: **research → enhance → implement → test → simplify → PR.**
 - Modes: `-t` ticket-only, `-r` research-only, `-s` swarm, `-h` hive-mind, `-n` normal.
 - **Auto-detects epics** and runs each child story sequentially. `flo epic` adds persistent state, resume-from-failure, and per-story auto-merge.
 
-### 12. 📊 The Daemon, Luminarium Dashboard & Status Line
+### 10. 📊 The Daemon, Luminarium Dashboard & Status Line
 **Hook:** *Live visibility into everything MoFlo is doing.*
 - **Background daemon** — runs indexers, embedder, statusline, scheduler; installable as an OS autostart service (`flo daemon install`).
 - **The Luminarium** — a localhost daemon dashboard (boots with the daemon, per-project port). Tabs: **Workers, Schedules, Executions, Memory, Claude Stats.** Ask `/luminarium` for the URL.
 - **Status line** — live git branch, session state, memory stats, MCP status.
 
-### 13. 🧰 Skills Catalog (slash commands that ship with init)
+### 11. 🧰 Skills Catalog (slash commands that ship with init)
 **Hook:** *Focused wizards for the moments that matter.*
 Beyond `/flo`, MoFlo ships slash-command skills usable in any project after `flo init`:
 - **`/eldar`** — audits how Claude is set up to use *your* project (guidance, CLAUDE.md, memory, hook/MCP wiring, stack→guidance gaps). *"The single highest-leverage thing after install."*
@@ -138,7 +120,6 @@ Beyond `/flo`, MoFlo ships slash-command skills usable in any project after `flo
 - **384** — embedding dimensions (`all-MiniLM-L6-v2`)
 - **9** — CLI bin entries shipped (verified in `package.json`)
 - **26** — hook bindings installed across **8** Claude Code lifecycle events
-- **12** — built-in task-routing patterns
 - **38** — parallel health checks in `flo healer`
 - **100+** — MCP tools exposed (schemas deferred by default to save context)
 - **4** — context-depletion brackets (FRESH → MODERATE → DEPLETED → CRITICAL)
@@ -153,19 +134,19 @@ Beyond `/flo`, MoFlo ships slash-command skills usable in any project after `flo
 │  spawns agents, runs code, streams output  │
 ├────────────────────────────────────────────┤
 │  MOFLO  — Knowledge Layer                  │
-│  routes tasks · gates spawns · stores      │
-│  patterns · learns from outcomes           │
+│  searches memory · gates spawns ·          │
+│  stores patterns · learns from outcomes    │
 └────────────────────────────────────────────┘
 ```
-Flow: **Route → Gate → Execute (Claude Code) → Learn (MoFlo).**
+Flow: **Gate → Execute (Claude Code) → Learn (MoFlo).**
 
 ---
 
 ## Suggested visual groupings for the infographic
 
 1. **Hero band** — headline one-liner + the 6 core value-prop icons (Remembers / Knows / Stops waste / Gets smarter / Local / Cross-platform).
-2. **"How it works" strip** — the 4-step loop: Route → Gate → Execute → Learn, over the two-layer diagram.
-3. **Feature grid** — cards for the big four: Semantic Memory, Auto-Indexing, Gates, Learned Routing (with their key numbers).
+2. **"How it works" strip** — the 3-step loop: Gate → Execute → Learn, over the two-layer diagram.
+3. **Feature grid** — cards for the big three: Semantic Memory, Auto-Indexing, Gates (with their key numbers).
 4. **"Gets smarter" panel** — the learning stack (SONA, MicroLoRA, EWC++, ReasoningBank) + `/meditate` / auto-meditate.
 5. **Power-user band** — Spells, Swarm/Hive-Mind, `/flo` pipeline, Luminarium dashboard.
 6. **Stat ribbon** — the "Numbers worth featuring" as a row of big-number call-outs.
@@ -183,7 +164,7 @@ Accuracy was prioritized over marketing. Every claim here is grounded as follows
 - **4 context brackets, 3 sandbox tiers, 3 indexed content types** — enumerable in code/docs.
 
 **Documentation claims — plausible but not independently benchmarked; state as "documented" not "measured":**
-- **38 health checks**, **12 routing patterns** — from the README; countable in principle, not re-counted here.
+- **38 health checks** — from the README; countable in principle, not re-counted here.
 - **MCP tool count** — the README says "80+", an internal guidance doc says "~125". They disagree, so the graphic uses the conservative "100+". Don't cite a precise number.
 
 **DELIBERATELY OMITTED — unverified inherited vendor claims (do NOT add these to the graphic):**

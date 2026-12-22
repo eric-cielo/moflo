@@ -605,7 +605,6 @@ export async function executeUpgrade(targetDir: string, _upgradeSettings = false
     if (!fs.existsSync(learningPath)) {
       const learning = {
         initialized: new Date().toISOString(),
-        routing: { accuracy: 0, decisions: 0 },
         patterns: { shortTerm: 0, longTerm: 0, quality: 0 },
         sessions: { total: 0, current: null },
         _note: 'Intelligence grows as you use moflo'
@@ -1547,10 +1546,6 @@ async function writeInitialMetrics(
   if (!fs.existsSync(learningPath) || options.force) {
     const learning = {
       initialized: new Date().toISOString(),
-      routing: {
-        accuracy: 0,
-        decisions: 0
-      },
       patterns: {
         shortTerm: 0,
         longTerm: 0,
@@ -1684,7 +1679,7 @@ npx moflo swarm monitor
 ### Security (1)
 \`security-auditor\`
 
-### Agent Routing by Task
+### Which Agents to Use per Task
 | Task Type | Recommended Agents |
 |-----------|--------------------|
 | Bug Fix | researcher, coder, tester |
@@ -1760,7 +1755,7 @@ npx moflo doctor --fix
 | \`post-edit\` | Record edit outcomes |
 | \`pre-command\` | Risk assessment |
 | \`post-command\` | Command metrics |
-| \`pre-task\` | Task start + agent suggestions |
+| \`pre-task\` | Task start |
 | \`post-task\` | Task completion learning |
 
 #### Session Hooks (4)
@@ -1771,11 +1766,9 @@ npx moflo doctor --fix
 | \`session-restore\` | Restore previous |
 | \`notify\` | Cross-agent notifications |
 
-#### Intelligence Hooks (5)
+#### Intelligence Hooks (3)
 | Hook | Description |
 |------|-------------|
-| \`route\` | Optimal agent routing |
-| \`explain\` | Routing decisions |
 | \`pretrain\` | Bootstrap intelligence |
 | \`build-agents\` | Generate configs |
 | \`transfer\` | Pattern transfer |
@@ -1809,7 +1802,6 @@ npx moflo doctor --fix
 
 ### MoVector Intelligence System
 - **SONA**: Self-Optimizing Neural Architecture (<0.05ms)
-- **MoE**: Mixture of Experts routing
 - **HNSW**: approximate-nearest-neighbor (ANN) search
 - **EWC++**: Prevents catastrophic forgetting
 - **Flash Attention**: memory-efficient attention

@@ -4,7 +4,7 @@
  */
 
 import { mkdirSync, writeFileSync, existsSync, readFileSync, statSync, readdirSync } from 'fs';
-import { dirname, join, resolve, extname } from 'path';
+import { join, resolve, extname } from 'path';
 import type { MCPTool } from './types.js';
 import { errorDetail } from '../shared/utils/error-detail.js';
 import { findProjectRoot } from '../services/project-root.js';
@@ -99,7 +99,7 @@ async function getRealStoreEntriesFunction() {
 }
 
 // =============================================================================
-// Neural Module Lazy Loaders (SONA, EWC++, MoE, LoRA, Flash Attention)
+// Neural Module Lazy Loaders (SONA, EWC++, LoRA, Flash Attention)
 // =============================================================================
 
 // SONA Optimizer - lazy loaded
@@ -128,264 +128,6 @@ async function getEWCConsolidator() {
     }
   }
   return ewcConsolidator;
-}
-
-// MoE Router - lazy loaded
-let moeRouter: Awaited<ReturnType<typeof import('../movector/moe-router.js').getMoERouter>> | null = null;
-async function getMoERouter() {
-  if (!moeRouter) {
-    try {
-      const { getMoERouter: getMoE } = await import('../movector/moe-router.js');
-      moeRouter = await getMoE();
-    } catch {
-      moeRouter = null;
-    }
-  }
-  return moeRouter;
-}
-
-// Semantic Router - lazy loaded (pure JS cosine similarity, 47k routes/s)
-let semanticRouter: import('../movector/semantic-router.js').SemanticRouter | null = null;
-let nativeVectorDb: unknown = null;
-let semanticRouterInitialized = false;
-let routerBackend: 'pure-js' | 'none' = 'none';
-
-// Pre-computed embeddings for common task patterns (cached)
-const TASK_PATTERN_EMBEDDINGS: Map<string, Float32Array> = new Map();
-
-// Lazy neural embedding service — ADR-EMB-001 forbids hash fallbacks, so
-// routing and attention handlers embed through fastembed. Deferred behind a
-// dynamic import (see getSONAOptimizer above) so module-eval doesn't drag
-// the embeddings stack through vitest's transform pipeline. Cache the
-// init promise — not the resolved value — so concurrent callers all wait
-// on the same `createEmbeddingService` rather than racing duplicates.
-let embeddingServicePromise: Promise<ReturnType<typeof import('../embeddings/embedding-service.js').createEmbeddingService>> | null = null;
-function getEmbeddingService() {
-  if (!embeddingServicePromise) {
-    embeddingServicePromise = (async () => {
-      const { createEmbeddingService } = await import('../embeddings/embedding-service.js');
-      return createEmbeddingService({ provider: 'fastembed' });
-    })();
-  }
-  return embeddingServicePromise;
-}
-
-function toFloat32(vec: Float32Array | number[]): Float32Array {
-  return vec instanceof Float32Array ? vec : new Float32Array(vec);
-}
-
-async function embedTexts(texts: string[]): Promise<Float32Array[]> {
-  const svc = await getEmbeddingService();
-  const { embeddings } = await svc.embedBatch(texts);
-  return embeddings.map(toFloat32);
-}
-
-async function embedText(text: string): Promise<Float32Array> {
-  const svc = await getEmbeddingService();
-  const { embedding } = await svc.embed(text);
-  return toFloat32(embedding);
-}
-
-// ── Runtime routing outcome persistence ──────────────────────────────
-// Closes the learning loop: post-task records outcomes → route loads them.
-
-const ROUTING_OUTCOMES_PATH = join(resolve('.'), '.moflo/routing-outcomes.json');
-
-const ROUTING_STOPWORDS = new Set([
-  'the','a','an','is','are','was','were','be','been','being','have','has','had',
-  'do','does','did','will','would','could','should','may','might','shall','can',
-  'to','of','in','for','on','with','at','by','from','as','into','through','during',
-  'before','after','above','below','between','under','again','further','then','once',
-  'it','its','this','that','these','those','i','me','my','we','our','you','your',
-  'he','she','they','them','and','but','or','nor','not','no','so','if','when','than',
-  'very','just','also','only','both','each','all','any','few','more','most','other',
-  'some','such','same','new','now','here','there','where','how','what','which','who',
-]);
-
-interface RoutingOutcome {
-  task: string;
-  agent: string;
-  success: boolean;
-  quality: number;
-  keywords: string[];
-  timestamp: string;
-}
-
-function extractKeywords(text: string): string[] {
-  if (!text) return [];
-  return text.toLowerCase()
-    .replace(/[^a-z0-9\s-]/g, ' ')
-    .split(/\s+/)
-    .filter(w => w.length > 2 && !ROUTING_STOPWORDS.has(w));
-}
-
-function loadRoutingOutcomes(): RoutingOutcome[] {
-  try {
-    if (existsSync(ROUTING_OUTCOMES_PATH)) {
-      const data = JSON.parse(readFileSync(ROUTING_OUTCOMES_PATH, 'utf-8'));
-      return data.outcomes || [];
-    }
-  } catch { /* corrupt file, start fresh */ }
-  return [];
-}
-
-function saveRoutingOutcomes(outcomes: RoutingOutcome[]): void {
-  try {
-    const dir = dirname(ROUTING_OUTCOMES_PATH);
-    if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-    // Cap at 500 entries to bound file size
-    const capped = outcomes.slice(-500);
-    writeFileSync(ROUTING_OUTCOMES_PATH, JSON.stringify({ outcomes: capped }, null, 2));
-  } catch { /* non-critical */ }
-}
-
-/**
- * Build learned patterns from past routing outcomes.
- * Called by hooks_route to incorporate runtime learning into routing decisions.
- */
-function learnedPatternsFromOutcomes(): Record<string, { keywords: string[]; agents: string[] }> {
-  const outcomes = loadRoutingOutcomes();
-  if (outcomes.length === 0) return {};
-
-  // Group successful outcomes by agent
-  const agentKeywords = new Map<string, Map<string, number>>();
-  for (const o of outcomes) {
-    if (!o.success || o.quality < 0.5) continue;
-    if (!agentKeywords.has(o.agent)) agentKeywords.set(o.agent, new Map());
-    const kwMap = agentKeywords.get(o.agent)!;
-    for (const kw of o.keywords) {
-      kwMap.set(kw, (kwMap.get(kw) || 0) + 1);
-    }
-  }
-
-  const learned: Record<string, { keywords: string[]; agents: string[] }> = {};
-  for (const [agent, kwMap] of agentKeywords) {
-    // Take top-10 most frequent keywords for this agent
-    const sorted = [...kwMap.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10);
-    if (sorted.length >= 2) { // Need at least 2 keywords for a meaningful pattern
-      learned[`learned-${agent}`] = {
-        keywords: sorted.map(([kw]) => kw),
-        agents: [agent],
-      };
-    }
-  }
-  return learned;
-}
-
-// Task patterns used by both native and pure-JS routers
-const TASK_PATTERNS: Record<string, { keywords: string[]; agents: string[] }> = {
-  'security-task': {
-    keywords: ['authentication', 'security', 'auth', 'password', 'encryption', 'vulnerability', 'cve', 'audit'],
-    agents: ['security-auditor', 'reviewer'],
-  },
-  'testing-task': {
-    keywords: ['test', 'testing', 'spec', 'coverage', 'unit test', 'integration test', 'e2e'],
-    agents: ['tester', 'reviewer'],
-  },
-  'api-task': {
-    keywords: ['api', 'endpoint', 'rest', 'graphql', 'route', 'handler', 'controller'],
-    agents: ['architect', 'coder', 'tester'],
-  },
-  'performance-task': {
-    keywords: ['performance', 'optimize', 'speed', 'memory', 'benchmark', 'profiling', 'bottleneck'],
-    agents: ['reviewer', 'coder', 'tester'],
-  },
-  'refactor-task': {
-    keywords: ['refactor', 'restructure', 'clean', 'organize', 'modular', 'decouple'],
-    agents: ['architect', 'coder', 'reviewer'],
-  },
-  'bugfix-task': {
-    keywords: ['bug', 'fix', 'error', 'issue', 'broken', 'crash', 'debug'],
-    agents: ['coder', 'tester', 'reviewer'],
-  },
-  'feature-task': {
-    keywords: ['feature', 'implement', 'add', 'new', 'create', 'build'],
-    agents: ['architect', 'coder', 'tester'],
-  },
-  'database-task': {
-    keywords: ['database', 'sql', 'query', 'schema', 'migration', 'orm'],
-    agents: ['database-dev', 'coder', 'tester'],
-  },
-  'frontend-task': {
-    keywords: ['frontend', 'ui', 'component', 'react', 'vue', 'svelte', 'css', 'tailwind', 'style', 'layout', 'accessibility'],
-    agents: ['frontend-dev', 'reviewer', 'tester'],
-  },
-  'devops-task': {
-    keywords: ['deploy', 'ci', 'cd', 'pipeline', 'docker', 'kubernetes', 'infrastructure'],
-    agents: ['cicd-engineer', 'coder', 'tester'],
-  },
-  // (github-task intent removed — github work routes to generic coder/reviewer
-  // with the gh CLI; specialized github-* agents were retired in #932)
-  'swarm-task': {
-    keywords: ['swarm', 'agent', 'coordinator', 'hive', 'mesh', 'topology'],
-    agents: ['coordinator', 'architect'],
-  },
-  'memory-task': {
-    keywords: ['memory', 'cache', 'store', 'vector', 'embedding', 'persistence'],
-    agents: ['researcher', 'architect', 'coder'],
-  },
-};
-
-/**
- * Load learned routing patterns from persisted file.
- * These are outcomes from previous task executions stored by hooksPostTask.
- */
-// Old loadRoutingOutcomes/saveRoutingOutcome removed — replaced by
-// RoutingOutcome-based persistence at top of file (upstream adcfe6fad).
-
-/**
- * Get the semantic router using pure JS SemanticRouter (cosine similarity, 47k routes/s).
- */
-async function getSemanticRouter() {
-  if (semanticRouterInitialized) {
-    return { router: semanticRouter, backend: routerBackend, native: nativeVectorDb };
-  }
-  semanticRouterInitialized = true;
-
-  // Pure JS SemanticRouter (cosine similarity)
-  try {
-    const { SemanticRouter } = await import('../movector/semantic-router.js');
-    semanticRouter = new SemanticRouter({ dimension: 384 });
-
-    for (const [patternName, { keywords, agents }] of Object.entries(TASK_PATTERNS)) {
-      const embeddings = await embedTexts(keywords);
-      semanticRouter.addIntentWithEmbeddings(patternName, embeddings, { agents, keywords });
-
-      // Cache embeddings for keywords
-      keywords.forEach((kw, i) => {
-        TASK_PATTERN_EMBEDDINGS.set(kw, embeddings[i]);
-      });
-    }
-
-    // Also load learned patterns from previous task executions
-    const learned = learnedPatternsFromOutcomes();
-    for (const [patternName, { keywords, agents }] of Object.entries(learned)) {
-      const embeddings = await embedTexts(keywords);
-      semanticRouter.addIntentWithEmbeddings(patternName, embeddings, { agents, keywords });
-      keywords.forEach((kw, i) => {
-        TASK_PATTERN_EMBEDDINGS.set(`${patternName}:${kw}`, embeddings[i]);
-      });
-    }
-
-    routerBackend = 'pure-js';
-  } catch {
-    semanticRouter = null;
-    routerBackend = 'none';
-  }
-
-  return { router: semanticRouter, backend: routerBackend, native: nativeVectorDb };
-}
-
-/**
- * Get router backend info for status display.
- */
-function getRouterBackendInfo(): { backend: string; speed: string } {
-  switch (routerBackend) {
-    case 'pure-js':
-      return { backend: 'pure JS (cosine)', speed: '47k routes/s' };
-    default:
-      return { backend: 'none', speed: 'N/A' };
-  }
 }
 
 // Flash Attention - lazy loaded
@@ -458,7 +200,6 @@ function getIntelligenceStatsFromMemory(): {
   trajectories: { total: number; successful: number };
   patterns: { learned: number; categories: Record<string, number> };
   memory: { indexSize: number; totalAccessCount: number; memorySizeBytes: number };
-  routing: { decisions: number; avgConfidence: number };
 } {
   const store = loadMemoryStore();
   const entries = Object.values(store.entries);
@@ -485,23 +226,6 @@ function getIntelligenceStatsFromMemory(): {
   patternEntries.forEach(e => {
     const category = (e.metadata?.category as string) || 'general';
     categories[category] = (categories[category] || 0) + 1;
-  });
-
-  // Count routing decisions
-  const routingEntries = entries.filter(e =>
-    e.key.includes('routing') ||
-    e.metadata?.type === 'routing-decision'
-  );
-
-  // Calculate average confidence from routing decisions
-  let totalConfidence = 0;
-  let confidenceCount = 0;
-  routingEntries.forEach(e => {
-    const confidence = e.metadata?.confidence as number;
-    if (typeof confidence === 'number') {
-      totalConfidence += confidence;
-      confidenceCount++;
-    }
   });
 
   // Calculate total access count
@@ -532,78 +256,12 @@ function getIntelligenceStatsFromMemory(): {
       totalAccessCount,
       memorySizeBytes,
     },
-    routing: {
-      decisions: routingEntries.length,
-      avgConfidence: confidenceCount > 0 ? totalConfidence / confidenceCount : 0,
-    },
   };
 }
-
-// Agent routing configuration - maps file types to recommended agents
-const AGENT_PATTERNS: Record<string, string[]> = {
-  '.ts': ['coder', 'architect', 'tester'],
-  '.tsx': ['coder', 'architect', 'reviewer'],
-  '.test.ts': ['tester', 'reviewer'],
-  '.spec.ts': ['tester', 'reviewer'],
-  '.md': ['researcher', 'documenter'],
-  '.json': ['coder', 'architect'],
-  '.yaml': ['coder', 'devops'],
-  '.yml': ['coder', 'devops'],
-  '.sh': ['devops', 'coder'],
-  '.py': ['coder', 'researcher'],
-  '.sql': ['coder', 'architect'],
-  '.css': ['coder', 'designer'],
-  '.scss': ['coder', 'designer'],
-};
-
-// Keyword patterns for fallback routing (when semantic routing doesn't match)
-const KEYWORD_PATTERNS: Record<string, { agents: string[]; confidence: number }> = {
-  'authentication': { agents: ['security-auditor', 'coder', 'tester'], confidence: 0.9 },
-  'auth': { agents: ['security-auditor', 'coder', 'tester'], confidence: 0.85 },
-  'api': { agents: ['architect', 'coder', 'tester'], confidence: 0.85 },
-  'test': { agents: ['tester', 'reviewer'], confidence: 0.95 },
-  'refactor': { agents: ['architect', 'coder', 'reviewer'], confidence: 0.9 },
-  'performance': { agents: ['reviewer', 'coder', 'tester'], confidence: 0.88 },
-  'security': { agents: ['security-auditor', 'reviewer'], confidence: 0.92 },
-  'database': { agents: ['database-dev', 'coder', 'tester'], confidence: 0.9 },
-  'frontend': { agents: ['frontend-dev', 'reviewer', 'tester'], confidence: 0.9 },
-  'backend': { agents: ['backend-dev', 'architect', 'coder', 'tester'], confidence: 0.9 },
-  'bug': { agents: ['coder', 'tester', 'reviewer'], confidence: 0.88 },
-  'fix': { agents: ['coder', 'tester', 'reviewer'], confidence: 0.85 },
-  'feature': { agents: ['architect', 'coder', 'tester'], confidence: 0.8 },
-  'swarm': { agents: ['coordinator', 'architect'], confidence: 0.9 },
-  'memory': { agents: ['researcher', 'architect', 'coder'], confidence: 0.88 },
-  'deploy': { agents: ['cicd-engineer', 'coder', 'tester'], confidence: 0.85 },
-  'ci/cd': { agents: ['cicd-engineer', 'coder'], confidence: 0.9 },
-};
 
 function getFileExtension(filePath: string): string {
   const match = filePath.match(/\.[a-zA-Z0-9]+$/);
   return match ? match[0] : '';
-}
-
-function suggestAgentsForFile(filePath: string): string[] {
-  const ext = getFileExtension(filePath);
-
-  // Check for test files first
-  if (filePath.includes('.test.') || filePath.includes('.spec.')) {
-    return AGENT_PATTERNS['.test.ts'] || ['tester', 'reviewer'];
-  }
-
-  return AGENT_PATTERNS[ext] || ['coder', 'architect'];
-}
-
-function suggestAgentsForTask(task: string): { agents: string[]; confidence: number } {
-  const taskLower = task.toLowerCase();
-
-  for (const [pattern, result] of Object.entries(KEYWORD_PATTERNS)) {
-    if (taskLower.includes(pattern)) {
-      return result;
-    }
-  }
-
-  // Default fallback
-  return { agents: ['coder', 'researcher', 'tester'], confidence: 0.7 };
 }
 
 function assessCommandRisk(command: string): { risk: string; level: number; warnings: string[] } {
@@ -651,7 +309,7 @@ function assessCommandRisk(command: string): { risk: string; level: number; warn
 // MCP Tool implementations - return raw data for direct CLI use
 export const hooksPreEdit: MCPTool = {
   name: 'hooks_pre-edit',
-  description: 'Get context and agent suggestions before editing a file',
+  description: 'Get context before editing a file',
   inputSchema: {
     type: 'object',
     properties: {
@@ -665,7 +323,6 @@ export const hooksPreEdit: MCPTool = {
     const filePath = params.filePath as string;
     const operation = (params.operation as string) || 'update';
 
-    const suggestedAgents = suggestAgentsForFile(filePath);
     const ext = getFileExtension(filePath);
 
     return {
@@ -675,14 +332,12 @@ export const hooksPreEdit: MCPTool = {
         fileExists: true,
         fileType: ext || 'unknown',
         relatedFiles: [],
-        suggestedAgents,
         patterns: [
           { pattern: `${ext} file editing`, confidence: 0.85 },
         ],
         risks: operation === 'delete' ? ['File deletion is irreversible'] : [],
       },
       recommendations: [
-        `Recommended agents: ${suggestedAgents.join(', ')}`,
         'Run tests after changes',
       ],
     };
@@ -796,153 +451,6 @@ export const hooksPostCommand: MCPTool = {
   },
 };
 
-export const hooksRoute: MCPTool = {
-  name: 'hooks_route',
-  description: 'Route task to optimal agent using semantic similarity (native HNSW or pure JS)',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      task: { type: 'string', description: 'Task description' },
-      context: { type: 'string', description: 'Additional context' },
-      useSemanticRouter: { type: 'boolean', description: 'Use semantic similarity routing (default: true)' },
-    },
-    required: ['task'],
-  },
-  handler: async (params: Record<string, unknown>) => {
-    const task = params.task as string;
-    const context = params.context as string | undefined;
-    const useSemanticRouter = params.useSemanticRouter !== false;
-
-    // Phase 5: Try AgentDB's SemanticRouter / LearningSystem first
-    if (useSemanticRouter) {
-      try {
-        const bridge = await import('../memory/memory-bridge.js');
-        const agentdbRoute = await bridge.bridgeRouteTask({ task, context });
-        if (agentdbRoute && agentdbRoute.confidence > 0.5) {
-          const agents = agentdbRoute.agents.length > 0 ? agentdbRoute.agents : ['coder', 'researcher'];
-          const complexity = task.length > 200 ? 'high' : task.length < 50 ? 'low' : 'medium';
-          return {
-            task,
-            routing: {
-              method: `agentdb-${agentdbRoute.controller}`,
-              backend: agentdbRoute.controller,
-              latencyMs: 0,
-              throughput: 'N/A',
-            },
-            matchedPattern: agentdbRoute.route,
-            semanticMatches: [{ pattern: agentdbRoute.route, score: agentdbRoute.confidence }],
-            primaryAgent: {
-              type: agents[0],
-              confidence: Math.round(agentdbRoute.confidence * 100) / 100,
-              reason: `AgentDB ${agentdbRoute.controller}: "${agentdbRoute.route}" (${Math.round(agentdbRoute.confidence * 100)}%)`,
-            },
-            alternativeAgents: agents.slice(1).map((agent, i) => ({
-              type: agent,
-              confidence: Math.round((agentdbRoute.confidence - (0.1 * (i + 1))) * 100) / 100,
-              reason: `Alternative from ${agentdbRoute.controller}`,
-            })),
-            estimatedMetrics: {
-              successProbability: Math.round(agentdbRoute.confidence * 100) / 100,
-              estimatedDuration: complexity === 'high' ? '2-4 hours' : complexity === 'medium' ? '30-60 min' : '10-30 min',
-              complexity,
-            },
-            swarmRecommendation: agents.length > 2 ? { topology: 'hierarchical', agents, coordination: 'queen-led' } : null,
-          };
-        }
-      } catch {
-        // AgentDB router not available — fall through to local routing
-      }
-    }
-
-    // Get router (tries native VectorDb first, falls back to pure JS)
-    const { router, backend, native } = useSemanticRouter
-      ? await getSemanticRouter()
-      : { router: null, backend: 'none' as const, native: null };
-
-    let semanticResult: { intent: string; score: number; metadata: Record<string, unknown> }[] = [];
-    let routingMethod = 'keyword';
-    let routingLatencyMs = 0;
-    let backendInfo = '';
-
-    const queryText = context ? `${task} ${context}` : task;
-    const queryEmbedding = await embedText(queryText);
-
-    // Pure JS SemanticRouter (cosine similarity)
-    if (router && backend === 'pure-js') {
-      const routeStart = performance.now();
-      semanticResult = router.routeWithEmbedding(queryEmbedding, 3);
-      routingLatencyMs = performance.now() - routeStart;
-      routingMethod = 'semantic-pure-js';
-      backendInfo = 'pure JS (cosine similarity)';
-    }
-
-    // Get agents from semantic routing or fall back to keyword
-    let agents: string[];
-    let confidence: number;
-    let matchedPattern = '';
-
-    if (semanticResult.length > 0 && semanticResult[0].score > 0.4) {
-      const topMatch = semanticResult[0];
-      agents = (topMatch.metadata.agents as string[]) || ['coder', 'researcher'];
-      confidence = topMatch.score;
-      matchedPattern = topMatch.intent;
-    } else {
-      // Fall back to keyword matching
-      const suggestion = suggestAgentsForTask(task);
-      agents = suggestion.agents;
-      confidence = suggestion.confidence;
-      matchedPattern = 'keyword-fallback';
-      routingMethod = 'keyword';
-      backendInfo = 'keyword matching';
-    }
-
-    // Determine complexity
-    const taskLower = task.toLowerCase();
-    const complexity = taskLower.includes('complex') || taskLower.includes('architecture') || task.length > 200
-      ? 'high'
-      : taskLower.includes('simple') || taskLower.includes('fix') || task.length < 50
-        ? 'low'
-        : 'medium';
-
-    return {
-      task,
-      routing: {
-        method: routingMethod,
-        backend: backendInfo,
-        latencyMs: routingLatencyMs,
-        throughput: routingLatencyMs > 0 ? `${Math.round(1000 / routingLatencyMs)} routes/s` : 'N/A',
-      },
-      matchedPattern,
-      semanticMatches: semanticResult.slice(0, 3).map(r => ({
-        pattern: r.intent,
-        score: Math.round(r.score * 100) / 100,
-      })),
-      primaryAgent: {
-        type: agents[0],
-        confidence: Math.round(confidence * 100) / 100,
-        reason: routingMethod.startsWith('semantic')
-          ? `Semantic similarity to "${matchedPattern}" pattern (${Math.round(confidence * 100)}%)`
-          : `Task contains keywords matching ${agents[0]} specialization`,
-      },
-      alternativeAgents: agents.slice(1).map((agent, i) => ({
-        type: agent,
-        confidence: Math.round((confidence - (0.1 * (i + 1))) * 100) / 100,
-        reason: `Alternative agent for ${agent} capabilities`,
-      })),
-      estimatedMetrics: {
-        successProbability: Math.round(confidence * 100) / 100,
-        estimatedDuration: complexity === 'high' ? '2-4 hours' : complexity === 'medium' ? '30-60 min' : '10-30 min',
-        complexity,
-      },
-      swarmRecommendation: agents.length > 2 ? {
-        topology: 'hierarchical',
-        agents,
-        coordination: 'queen-led',
-      } : null,
-    };
-  },
-};
-
 export const hooksMetrics: MCPTool = withSyntheticNotice({
   name: 'hooks_metrics',
   description: 'Return a placeholder learning-metrics dashboard',
@@ -966,11 +474,6 @@ export const hooksMetrics: MCPTool = withSyntheticNotice({
         failed: 3,
         avgConfidence: 0.85,
       },
-      agents: {
-        routingAccuracy: 0.87,
-        totalRoutes: 42,
-        topAgent: 'coder',
-      },
       commands: {
         totalExecuted: 128,
         successRate: 0.94,
@@ -985,7 +488,7 @@ export const hooksMetrics: MCPTool = withSyntheticNotice({
       lastUpdated: new Date().toISOString(),
     };
   },
-}, 'every value is a hardcoded literal. `period` is accepted and ignored, so 1h and 30d return identical numbers; nothing here is counted, routed or executed.');
+}, 'every value is a hardcoded literal. `period` is accepted and ignored, so 1h and 30d return identical numbers; nothing here is counted or executed.');
 
 export const hooksList: MCPTool = {
   name: 'hooks_list',
@@ -1004,9 +507,6 @@ export const hooksList: MCPTool = {
         { name: 'post-command', type: 'PostToolUse', status: 'active' },
         { name: 'pre-task', type: 'PreToolUse', status: 'active' },
         { name: 'post-task', type: 'PostToolUse', status: 'active' },
-        // Routing hooks
-        { name: 'route', type: 'intelligence', status: 'active' },
-        { name: 'explain', type: 'intelligence', status: 'active' },
         // Session hooks
         { name: 'session-start', type: 'SessionStart', status: 'active' },
         { name: 'session-end', type: 'SessionEnd', status: 'active' },
@@ -1030,28 +530,25 @@ export const hooksList: MCPTool = {
         { name: 'intelligence_learn', type: 'intelligence', status: 'active' },
         { name: 'intelligence_attention', type: 'intelligence', status: 'active' },
       ],
-      total: 26,
+      total: 24,
     };
   },
 };
 
 export const hooksPreTask: MCPTool = {
   name: 'hooks_pre-task',
-  description: 'Record task start and get agent suggestions with intelligent model routing (ADR-026)',
+  description: 'Record task start and estimate its complexity',
   inputSchema: {
     type: 'object',
     properties: {
       taskId: { type: 'string', description: 'Task identifier' },
       description: { type: 'string', description: 'Task description' },
-      filePath: { type: 'string', description: 'Optional file path for AST analysis' },
     },
     required: ['taskId', 'description'],
   },
   handler: async (params: Record<string, unknown>) => {
     const taskId = params.taskId as string;
     const description = params.description as string;
-    const filePath = params.filePath as string | undefined;
-    const suggestion = suggestAgentsForTask(description);
 
     // Determine complexity
     const descLower = description.toLowerCase();
@@ -1061,61 +558,13 @@ export const hooksPreTask: MCPTool = {
         ? 'low'
         : 'medium';
 
-    // Enhanced model routing with Agent Booster AST (ADR-026)
-    let modelRouting: Record<string, unknown> | undefined;
-    try {
-      const { getEnhancedModelRouter } = await import('../movector/enhanced-model-router.js');
-      const router = getEnhancedModelRouter();
-      const routeResult = await router.route(description, { filePath });
-
-      if (routeResult.tier === 1) {
-        // Agent Booster can handle this task
-        modelRouting = {
-          tier: 1,
-          handler: 'agent-booster',
-          canSkipLLM: true,
-          agentBoosterIntent: routeResult.agentBoosterIntent?.type,
-          intentDescription: routeResult.agentBoosterIntent?.description,
-          confidence: routeResult.confidence,
-          estimatedLatencyMs: routeResult.estimatedLatencyMs,
-          estimatedCost: routeResult.estimatedCost,
-          recommendation: `[AGENT_BOOSTER_AVAILABLE] Skip LLM - use Agent Booster for "${routeResult.agentBoosterIntent?.type}"`,
-        };
-      } else {
-        // LLM required
-        modelRouting = {
-          tier: routeResult.tier,
-          handler: routeResult.handler,
-          model: routeResult.model,
-          complexity: routeResult.complexity,
-          confidence: routeResult.confidence,
-          estimatedLatencyMs: routeResult.estimatedLatencyMs,
-          estimatedCost: routeResult.estimatedCost,
-          recommendation: `[TASK_MODEL_RECOMMENDATION] Use model="${routeResult.model}" for this task`,
-        };
-      }
-    } catch {
-      // Enhanced router not available
-    }
-
     return {
       taskId,
       description,
-      suggestedAgents: suggestion.agents.map((agent, i) => ({
-        type: agent,
-        confidence: suggestion.confidence - (0.05 * i),
-        reason: i === 0
-          ? `Primary agent for ${agent} tasks based on learned patterns`
-          : `Alternative agent with ${agent} capabilities`,
-      })),
       complexity,
       estimatedDuration: complexity === 'high' ? '2-4 hours' : complexity === 'medium' ? '30-60 min' : '10-30 min',
       risks: complexity === 'high' ? ['Complex task may require multiple iterations'] : [],
-      recommendations: [
-        `Use ${suggestion.agents[0]} as primary agent`,
-        suggestion.agents.length > 2 ? 'Consider using swarm coordination' : 'Single agent recommended',
-      ],
-      modelRouting,
+      recommendations: complexity === 'high' ? ['Consider splitting this into smaller tasks'] : [],
       timestamp: new Date().toISOString(),
     };
   },
@@ -1131,8 +580,6 @@ export const hooksPostTask: MCPTool = {
       success: { type: 'boolean', description: 'Whether task was successful' },
       agent: { type: 'string', description: 'Agent that completed the task' },
       quality: { type: 'number', description: 'Quality score (0-1)' },
-      task: { type: 'string', description: 'Task description for routing pattern learning' },
-      storeDecisions: { type: 'boolean', description: 'Whether to persist routing decisions for future learning' },
     },
     required: ['taskId'],
   },
@@ -1141,8 +588,6 @@ export const hooksPostTask: MCPTool = {
     const success = params.success !== false;
     const agent = params.agent as string | undefined;
     const quality = (params.quality as number) || (success ? 0.85 : 0.3);
-    const task = params.task as string | undefined;
-    const storeDecisions = params.storeDecisions !== false;
     const startTime = Date.now();
 
     // Phase 3: Wire recordFeedback through bridge → LearningSystem + ReasoningBank
@@ -1174,35 +619,6 @@ export const hooksPostTask: MCPTool = {
       // Non-fatal
     }
 
-    // Persist routing outcome for future learned pattern matching
-    // Persist routing outcome for runtime learning (file-based, always reliable)
-    const taskText = (params.task as string) || '';
-    const outcomeKeywords = extractKeywords(taskText);
-    let outcomePersisted = false;
-    if (taskText && agent && agent.length <= 100 && /^[a-zA-Z0-9_-]+$/.test(agent)) {
-      try {
-        const outcomes = loadRoutingOutcomes();
-        outcomes.push({
-          task: taskText,
-          agent,
-          success,
-          quality,
-          keywords: outcomeKeywords,
-          timestamp: new Date().toISOString(),
-        });
-        saveRoutingOutcomes(outcomes);
-        outcomePersisted = true;
-
-        // Sync learning metrics for dashboard
-        const { getAgentRouter } = await import('../services/agent-router.js');
-        getAgentRouter().syncLearningMetrics();
-      } catch { /* non-critical */ }
-    }
-
-    // Routing learnings are persisted via the file-based routing-outcomes.json above.
-    // No redundant write to the memory DB — the JSON file is the authoritative source
-    // for the routing loop (loadRoutingOutcomes → learnedPatternsFromOutcomes → route).
-
     const duration = Date.now() - startTime;
 
     return {
@@ -1210,11 +626,10 @@ export const hooksPostTask: MCPTool = {
       success,
       duration,
       learningUpdates: {
-        patternsUpdated: feedbackResult?.updated || (success ? 2 : 1),
-        newPatterns: success ? 1 : 0,
+        patternsUpdated: feedbackResult?.updated ?? 0,
+        newPatterns: 0,
         trajectoryId: generateId('traj'),
         controller: feedbackResult?.controller || 'none',
-        outcomePersisted,
       },
       quality,
       feedback: feedbackResult ? {
@@ -1222,69 +637,7 @@ export const hooksPostTask: MCPTool = {
         controller: feedbackResult.controller,
         updates: feedbackResult.updated,
       } : { recorded: false, controller: 'unavailable', updates: 0 },
-      routingOutcome: {
-        saved: outcomePersisted,
-        agent: agent || null,
-        task: taskText || null,
-      },
       timestamp: new Date().toISOString(),
-    };
-  },
-};
-
-// Explain hook - transparent routing explanation
-export const hooksExplain: MCPTool = {
-  name: 'hooks_explain',
-  description: 'Explain routing decision with full transparency',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      task: { type: 'string', description: 'Task description' },
-      agent: { type: 'string', description: 'Specific agent to explain' },
-      verbose: { type: 'boolean', description: 'Verbose explanation' },
-    },
-    required: ['task'],
-  },
-  handler: async (params: Record<string, unknown>) => {
-    const task = params.task as string;
-    const suggestion = suggestAgentsForTask(task);
-    const taskLower = task.toLowerCase();
-
-    // Determine matched patterns
-    const matchedPatterns: Array<{ pattern: string; matchScore: number; examples: string[] }> = [];
-    for (const [pattern, _result] of Object.entries(TASK_PATTERNS)) {
-      if (taskLower.includes(pattern)) {
-        matchedPatterns.push({
-          pattern,
-          matchScore: 0.85 + Math.random() * 0.1,
-          examples: [`Previous ${pattern} task completed successfully`, `${pattern} patterns from repository analysis`],
-        });
-      }
-    }
-
-    return {
-      task,
-      explanation: `The routing decision was made based on keyword analysis of the task description. ` +
-        `The task contains keywords that match the "${suggestion.agents[0]}" specialization with ${(suggestion.confidence * 100).toFixed(0)}% confidence.`,
-      factors: [
-        { factor: 'Keyword Match', weight: 0.4, value: suggestion.confidence, impact: 'Primary routing signal' },
-        { factor: 'Historical Success', weight: 0.3, value: 0.87, impact: 'Past task success rate' },
-        { factor: 'Agent Availability', weight: 0.2, value: 0.95, impact: 'All suggested agents available' },
-        { factor: 'Task Complexity', weight: 0.1, value: task.length > 100 ? 0.8 : 0.3, impact: 'Complexity assessment' },
-      ],
-      patterns: matchedPatterns.length > 0 ? matchedPatterns : [
-        { pattern: 'general-task', matchScore: 0.7, examples: ['Default pattern for unclassified tasks'] }
-      ],
-      decision: {
-        agent: suggestion.agents[0],
-        confidence: suggestion.confidence,
-        reasoning: [
-          `Task analysis identified ${matchedPatterns.length || 1} relevant patterns`,
-          `"${suggestion.agents[0]}" has highest capability match for this task type`,
-          `Historical success rate for similar tasks: 87%`,
-          `Confidence threshold met (${(suggestion.confidence * 100).toFixed(0)}% >= 70%)`,
-        ],
-      },
     };
   },
 };
@@ -2183,7 +1536,6 @@ export const hooksIntelligence: MCPTool = withSyntheticNotice({
     properties: {
       mode: { type: 'string', description: 'Intelligence mode' },
       enableSona: { type: 'boolean', description: 'Enable SONA learning' },
-      enableMoe: { type: 'boolean', description: 'Enable MoE routing' },
       enableHnsw: { type: 'boolean', description: 'Enable HNSW search' },
       forceTraining: { type: 'boolean', description: 'Force training cycle' },
       showStatus: { type: 'boolean', description: 'Show status only' },
@@ -2192,7 +1544,6 @@ export const hooksIntelligence: MCPTool = withSyntheticNotice({
   handler: async (params: Record<string, unknown>) => {
     const mode = (params.mode as string) || 'balanced';
     const enableSona = params.enableSona !== false;
-    const enableMoe = params.enableMoe !== false;
     const enableHnsw = params.enableHnsw !== false;
 
     // Get REAL statistics from memory store
@@ -2200,7 +1551,6 @@ export const hooksIntelligence: MCPTool = withSyntheticNotice({
 
     // Check actual implementation availability
     const sonaAvailable = (await getSONAOptimizer()) !== null;
-    const moeAvailable = (await getMoERouter()) !== null;
     const flashAvailable = (await getFlashAttention()) !== null;
     const ewcAvailable = (await getEWCConsolidator()) !== null;
     const loraAvailable = (await getLoRAAdapter()) !== null;
@@ -2217,13 +1567,6 @@ export const hooksIntelligence: MCPTool = withSyntheticNotice({
           trajectoriesSuccessful: realStats.trajectories.successful,
           patternsLearned: realStats.patterns.learned,
           note: sonaAvailable ? 'SONA optimizer active - learning from trajectories' : 'SONA loading...',
-        },
-        moe: {
-          enabled: enableMoe,
-          status: moeAvailable ? 'active' : 'loading',
-          implemented: true, // NOW IMPLEMENTED in alpha.102
-          routingDecisions: realStats.routing.decisions,
-          note: moeAvailable ? 'MoE router with 8 experts (coder, tester, reviewer, architect, security, performance, researcher, coordinator)' : 'MoE loading...',
         },
         hnsw: {
           enabled: enableHnsw,
@@ -2263,15 +1606,14 @@ export const hooksIntelligence: MCPTool = withSyntheticNotice({
         trajectories: realStats.trajectories,
         patterns: realStats.patterns,
         memory: realStats.memory,
-        routing: realStats.routing,
       },
       // Nothing checks these subsystems (#1325). The list is a literal, so
       // `partial` and `notImplemented` are empty by construction — this
-      // asserts that all twelve work no matter what state they are in.
+      // asserts that all eleven work no matter what state they are in.
       implementationStatus: {
         working: [
           'memory-store', 'embeddings', 'trajectory-recording', 'claims', 'swarm-coordination',
-          'hnsw-index', 'pattern-storage', 'sona-optimizer', 'ewc-consolidation', 'moe-routing',
+          'hnsw-index', 'pattern-storage', 'sona-optimizer', 'ewc-consolidation',
           'flash-attention', 'lora-adapter'
         ],
         partial: [],
@@ -2280,7 +1622,7 @@ export const hooksIntelligence: MCPTool = withSyntheticNotice({
       version: getMofloVersion(),
     };
   },
-}, 'the "real" counts read `.moflo/memory/store.json`, a JSON store this version no longer writes, so they resolve to zeros rather than reflecting the memory backend. `implementationStatus` is a hardcoded list asserting all twelve subsystems work, checked against nothing.');
+}, 'the "real" counts read `.moflo/memory/store.json`, a JSON store this version no longer writes, so they resolve to zeros rather than reflecting the memory backend. `implementationStatus` is a hardcoded list asserting all eleven subsystems work, checked against nothing.');
 
 // Intelligence reset hook
 export const hooksIntelligenceReset: MCPTool = withSyntheticNotice({
@@ -3007,144 +2349,6 @@ export const hooksWorkerDetect: MCPTool = {
   },
 };
 
-// Model router - lazy loaded
-let modelRouterInstance: Awaited<ReturnType<typeof import('../movector/model-router.js').getModelRouter>> | null = null;
-async function getModelRouterInstance() {
-  if (!modelRouterInstance) {
-    try {
-      const { getModelRouter } = await import('../movector/model-router.js');
-      modelRouterInstance = getModelRouter();
-    } catch {
-      modelRouterInstance = null;
-    }
-  }
-  return modelRouterInstance;
-}
-
-// Model route tool - intelligent model selection
-export const hooksModelRoute: MCPTool = {
-  name: 'hooks_model-route',
-  description: 'Route task to optimal Claude model (haiku/sonnet/opus) based on complexity',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      task: { type: 'string', description: 'Task description to analyze' },
-      preferSpeed: { type: 'boolean', description: 'Prefer faster models when possible' },
-      preferCost: { type: 'boolean', description: 'Prefer cheaper models when possible' },
-    },
-    required: ['task'],
-  },
-  handler: async (params: Record<string, unknown>) => {
-    const task = params.task as string;
-    const preferCost = params.preferCost as boolean | undefined;
-    const preferSpeed = params.preferSpeed as boolean | undefined;
-    const router = await getModelRouterInstance();
-
-    if (!router) {
-      // Fallback to simple heuristic
-      const complexity = analyzeComplexityFallback(task);
-      return {
-        model: complexity > 0.7 ? 'opus' : complexity > 0.4 ? 'sonnet' : 'haiku',
-        confidence: 0.7,
-        complexity,
-        reasoning: 'Fallback heuristic (model router not available)',
-        implementation: 'fallback',
-      };
-    }
-
-    const result = await router.route(task, { preferCost, preferSpeed });
-    return {
-      model: result.model,
-      confidence: result.confidence,
-      uncertainty: result.uncertainty,
-      complexity: result.complexity,
-      reasoning: result.reasoning,
-      alternatives: result.alternatives,
-      fallbackModel: result.fallbackModel,
-      inferenceTimeUs: result.inferenceTimeUs,
-      costMultiplier: result.costMultiplier,
-      implementation: 'tiny-dancer-neural',
-    };
-  },
-};
-
-// Model route outcome - record outcome for learning
-export const hooksModelOutcome: MCPTool = {
-  name: 'hooks_model-outcome',
-  description: 'Record model routing outcome for learning',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      task: { type: 'string', description: 'Original task' },
-      model: { type: 'string', enum: ['haiku', 'sonnet', 'opus'], description: 'Model used' },
-      outcome: { type: 'string', enum: ['success', 'failure', 'escalated'], description: 'Task outcome' },
-    },
-    required: ['task', 'model', 'outcome'],
-  },
-  handler: async (params: Record<string, unknown>) => {
-    const task = params.task as string;
-    const model = params.model as 'haiku' | 'sonnet' | 'opus';
-    const outcome = params.outcome as 'success' | 'failure' | 'escalated';
-
-    const router = await getModelRouterInstance();
-    if (router) {
-      router.recordOutcome(task, model, outcome);
-    }
-
-    return {
-      recorded: true,
-      task: task.slice(0, 50),
-      model,
-      outcome,
-      timestamp: new Date().toISOString(),
-    };
-  },
-};
-
-// Model router stats
-export const hooksModelStats: MCPTool = {
-  name: 'hooks_model-stats',
-  description: 'Get model routing statistics',
-  inputSchema: {
-    type: 'object',
-    properties: {},
-  },
-  handler: async () => {
-    const router = await getModelRouterInstance();
-    if (!router) {
-      return {
-        available: false,
-        message: 'Model router not initialized',
-      };
-    }
-
-    const stats = router.getStats();
-    return {
-      available: true,
-      ...stats,
-      timestamp: new Date().toISOString(),
-    };
-  },
-};
-
-// Simple fallback complexity analyzer
-function analyzeComplexityFallback(task: string): number {
-  const taskLower = task.toLowerCase();
-
-  // High complexity indicators
-  const highIndicators = ['architect', 'design', 'refactor', 'security', 'audit', 'complex', 'analyze'];
-  const highCount = highIndicators.filter(ind => taskLower.includes(ind)).length;
-
-  // Low complexity indicators
-  const lowIndicators = ['simple', 'typo', 'format', 'rename', 'comment'];
-  const lowCount = lowIndicators.filter(ind => taskLower.includes(ind)).length;
-
-  // Base on length
-  const lengthScore = Math.min(1, task.length / 200);
-
-  return Math.min(1, Math.max(0, 0.3 + highCount * 0.2 - lowCount * 0.15 + lengthScore * 0.2));
-}
-
 // Worker cancel tool
 export const hooksWorkerCancel: MCPTool = {
   name: 'hooks_worker-cancel',
@@ -3193,13 +2397,11 @@ export const hooksTools: MCPTool[] = [
   hooksPostEdit,
   hooksPreCommand,
   hooksPostCommand,
-  hooksRoute,
   hooksMetrics,
   hooksList,
   hooksPreTask,
   hooksPostTask,
   // New hooks
-  hooksExplain,
   hooksPretrain,
   hooksBuildAgents,
   hooksTransfer,
@@ -3216,10 +2418,6 @@ export const hooksTools: MCPTool[] = [
   hooksWorkerStatus,
   hooksWorkerDetect,
   hooksWorkerCancel,
-  // Model routing tools
-  hooksModelRoute,
-  hooksModelOutcome,
-  hooksModelStats,
 ];
 
 export default hooksTools;

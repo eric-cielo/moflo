@@ -57,6 +57,18 @@ describe('yaml-upgrader', () => {
       expect(keys).not.toContain('spells');
     });
 
+    it('leaves the retired model settings alone: never adds, never edits (#1551)', () => {
+      const user = 'project:\n  name: x\nmodels:\n  default: opus\n';
+      writeFileSync(yamlPath, user);
+      renameYamlSections(yamlPath);
+      applyValueMigrations(yamlPath);
+      ensureYamlSections(yamlPath);
+      const after = readFileSync(yamlPath, 'utf-8');
+      expect(after.startsWith(user)).toBe(true);
+      expect(after.match(/^models:/gm)).toHaveLength(1);
+      expect(after).not.toMatch(/^model_routing:/m);
+    });
+
     it('each section has a key and a block that starts with a comment', () => {
       for (const section of REQUIRED_SECTIONS) {
         expect(typeof section.key).toBe('string');

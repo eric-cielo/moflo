@@ -494,50 +494,6 @@ export async function bridgeSessionEnd(options: {
   return { success: true, controller, persisted: true };
 }
 
-// ===== SemanticRouter bridge =====
-
-export async function bridgeRouteTask(options: {
-  task: string;
-  context?: string;
-  dbPath?: string;
-}): Promise<{
-  route: string;
-  confidence: number;
-  agents: string[];
-  controller: string;
-} | null> {
-  const registry = await getRegistry(options.dbPath);
-  if (!registry) return null;
-
-  const semanticRouter = registry.get('semanticRouter');
-  if (semanticRouter) {
-    const result = await semanticRouter.route(options.task, { context: options.context });
-    if (result) {
-      return {
-        route: result.route || result.category || 'general',
-        confidence: result.confidence ?? result.score ?? 0.5,
-        agents: result.agents || result.suggestedAgents || [],
-        controller: 'semanticRouter',
-      };
-    }
-  }
-
-  const learningSystem = registry.get('learningSystem');
-  if (learningSystem) {
-    const rec = await learningSystem.recommendAlgorithm(options.task);
-    if (rec) {
-      return {
-        route: rec.algorithm || rec.route || 'general',
-        confidence: rec.confidence ?? 0.5,
-        agents: rec.agents || [],
-        controller: 'learningSystem',
-      };
-    }
-  }
-
-  return null;
-}
-
 // ===== Health check with attestation =====
 
 export async function bridgeHealthCheck(
@@ -690,15 +646,4 @@ export async function bridgeContextSynthesize(params: { query: string; maxEntrie
     const result = CS.synthesize(memories, { includeRecommendations: true });
     return { success: true, synthesis: result };
   } catch (e: any) { return { success: false, error: e.message }; }
-}
-
-export async function bridgeSemanticRoute(params: { input: string }): Promise<any> {
-  const registry = await getRegistry();
-  if (!registry) return null;
-  try {
-    const router = registry.get('semanticRouter');
-    if (!router) return { route: null, error: 'SemanticRouter not available' };
-    const result = await router.route(params.input);
-    return { route: result, controller: 'semanticRouter' };
-  } catch (e: any) { return { route: null, error: e.message }; }
 }

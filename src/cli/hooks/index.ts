@@ -22,7 +22,6 @@ export {
   reasoningBank,
   type GuidancePattern,
   type GuidanceResult,
-  type RoutingResult,
   type ReasoningBankConfig,
   type ReasoningBankMetrics,
 } from './reasoningbank/index.js';
@@ -72,7 +71,6 @@ export {
   getHooksTool,
   preEditTool,
   postEditTool,
-  routeTaskTool,
   metricsTool,
   preCommandTool,
   postCommandTool,

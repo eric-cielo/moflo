@@ -59,14 +59,6 @@ node -e "console.log(require('./package.json').devDependencies?.moflo || require
 
 Compute minor-version delta. Warn if behind by ≥3 minors; info if behind by 1–2.
 
-### 1d. Model & Token Routing
-
-```
-mcp__moflo__hooks_model-stats — {}
-```
-
-If recent sonnet→opus escalation rate exceeds ~30%, flag as `info`: "router escalating frequently — see `.claude/guidance/moflo-claude-swarm-cohesion.md` for tuning". If stats unavailable (no history), skip silently.
-
 ### 1e. CLAUDE.md
 
 Check `CLAUDE.md` (and `.claude/CLAUDE.md`) for:
@@ -312,4 +304,4 @@ Never leave the user without a clear next step.
 - `.claude/guidance/moflo-guidance-rules.md` — Universal guidance writing rules used by `/guidance` and surfaced in 1g
 - `.claude/skills/guidance/SKILL.md` — The skill `/eldar --fix` hands off to for guidance authoring
 - `.claude/guidance/moflo-core-guidance.md` — moflo CLI / hooks / memory reference; useful when explaining wiring findings
-- `.claude/guidance/moflo-claude-swarm-cohesion.md` — Subagent + task coordination reference cited in routing findings
+- `.claude/guidance/moflo-claude-swarm-cohesion.md` — Subagent + task coordination reference

@@ -523,7 +523,6 @@ export interface PreEditInput {
   filePath: string;
   operation?: 'create' | 'modify' | 'delete';
   includeContext?: boolean;
-  includeSuggestions?: boolean;
 }
 
 /**
@@ -542,12 +541,6 @@ export interface PreEditResult {
       description: string;
     }>;
   };
-  suggestions?: Array<{
-    agent: string;
-    suggestion: string;
-    confidence: number;
-    rationale: string;
-  }>;
   warnings?: string[];
 }
 
@@ -572,44 +565,6 @@ export interface PostEditResult {
   recorded: boolean;
   recordedAt: string;
   patternId?: string;
-}
-
-/**
- * Route task input
- */
-export interface RouteTaskInput {
-  task: string;
-  context?: string;
-  preferredAgents?: string[];
-  constraints?: Record<string, unknown>;
-  includeExplanation?: boolean;
-}
-
-/**
- * Route task result
- */
-export interface RouteTaskResult {
-  task: string;
-  recommendedAgent: string;
-  confidence: number;
-  alternativeAgents?: Array<{
-    agent: string;
-    confidence: number;
-  }>;
-  explanation?: string;
-  reasoning?: {
-    factors: Array<{
-      factor: string;
-      weight: number;
-      value: number;
-    }>;
-    historicalPerformance?: Array<{
-      agent: string;
-      successRate: number;
-      avgQuality: number;
-      tasksSimilar: number;
-    }>;
-  };
 }
 
 /**

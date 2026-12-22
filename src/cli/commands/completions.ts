@@ -32,7 +32,7 @@ const MEMORY_SUBCOMMANDS = ['store', 'retrieve', 'search', 'list', 'delete', 'st
 const HIVE_MIND_SUBCOMMANDS = ['init', 'spawn', 'status', 'task', 'join', 'leave', 'consensus', 'broadcast', 'memory', 'optimize-memory', 'shutdown'];
 
 // Hooks subcommands
-const HOOKS_SUBCOMMANDS = ['pre-edit', 'post-edit', 'pre-command', 'post-command', 'pre-task', 'post-task', 'route', 'explain', 'pretrain', 'build-agents', 'metrics', 'transfer', 'list', 'intelligence'];
+const HOOKS_SUBCOMMANDS = ['pre-edit', 'post-edit', 'pre-command', 'post-command', 'pre-task', 'post-task', 'pretrain', 'build-agents', 'metrics', 'transfer', 'list', 'intelligence'];
 
 // Generate bash completion script
 function generateBashCompletion(): string {

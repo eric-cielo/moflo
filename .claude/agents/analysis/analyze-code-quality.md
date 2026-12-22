@@ -1,6 +1,6 @@
 ---
 name: "code-analyzer"
-description: "Advanced code quality analysis agent for comprehensive code reviews and improvements"
+description: Checks named files or a module for code smells, complexity, duplication, and refactoring opportunities. Use for a quality report on existing code, not for reviewing a new change.
 color: "purple"
 ---
 

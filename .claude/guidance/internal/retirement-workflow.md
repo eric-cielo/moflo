@@ -129,7 +129,7 @@ The stale entry's `knownContentHashes` hold only pre-deletion content, while the
 moflo: retained 10 customized retired files (delete manually if unwanted)
 ```
 
-Both halves are false — the files were never customized and are not retired — and the notice invites deleting agent definitions that `agent-router`, `swarm`, and `.claude/skills/flo-simplify/SKILL.md` resolve by name. Ten shipped core agents sat in this state from the alpha era until #1414.
+Both halves are false — the files were never customized and are not retired — and the notice invites deleting agent definitions that `swarm`, and `.claude/skills/flo-simplify/SKILL.md` resolve by name. Ten shipped core agents sat in this state from the alpha era until #1414.
 
 The other branch is worse. When a recorded hash *does* match the restored content, the launcher prunes the file, Mechanism A syncs it back from the package next session, and the prune fires again — a delete-restore flap on every upgrade, forever.
 

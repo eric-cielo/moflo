@@ -1187,14 +1187,12 @@ export function createLearningWorker(projectRoot: string): WorkerHandler {
         const content = await fs.readFile(metricsPath, 'utf-8');
         const metrics = safeJsonParse<Record<string, unknown>>(content);
         const patterns = metrics.patterns as Record<string, unknown> | undefined;
-        const routing = metrics.routing as Record<string, unknown> | undefined;
         const intelligence = metrics.intelligence as Record<string, unknown> | undefined;
         learningData = {
           ...learningData,
           shortTerm: (patterns?.shortTerm as number) ?? 0,
           longTerm: (patterns?.longTerm as number) ?? 0,
           avgQuality: (patterns?.avgQuality as number) ?? 0,
-          routingAccuracy: (routing?.accuracy as number) ?? 0,
           intelligenceScore: (intelligence?.score as number) ?? 0,
         };
       } catch {

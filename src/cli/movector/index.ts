@@ -2,32 +2,15 @@
  * MoVector Integration Module for MoFlo CLI
  *
  * Provides pure TS vector and neural utilities for:
- * - Q-Learning based task routing
- * - Mixture of Experts (MoE) routing
  * - AST code analysis
  * - Diff classification
- * - Coverage-based routing
+ * - Coverage gap analysis
  * - Graph boundary analysis
  * - Flash Attention for faster similarity computations
  *
  * @module moflo/movector
  */
 
-export { QLearningRouter, createQLearningRouter, type QLearningRouterConfig, type RouteDecision } from './q-learning-router.js';
-export {
-  MoERouter,
-  getMoERouter,
-  resetMoERouter,
-  createMoERouter,
-  EXPERT_NAMES,
-  NUM_EXPERTS,
-  INPUT_DIM,
-  HIDDEN_DIM,
-  type ExpertType,
-  type MoERouterConfig,
-  type RoutingResult,
-  type LoadBalanceStats,
-} from './moe-router.js';
 export { ASTAnalyzer, createASTAnalyzer, type ASTAnalysis, type ASTNode, type ASTAnalyzerConfig } from './ast-analyzer.js';
 export {
   DiffClassifier,
@@ -127,31 +110,6 @@ export {
   type AdaptationResult,
   type LoRAStats,
 } from './lora-adapter.js';
-export {
-  ModelRouter,
-  getModelRouter,
-  resetModelRouter,
-  createModelRouter,
-  routeToModel,
-  routeToModelFull,
-  analyzeTaskComplexity,
-  getModelRouterStats,
-  recordModelOutcome,
-  MODEL_CAPABILITIES,
-  COMPLEXITY_INDICATORS,
-  type ClaudeModel,
-  type ModelRouterConfig,
-  type ModelRoutingResult,
-  type ComplexityAnalysis,
-} from './model-router.js';
-export {
-  SemanticRouter,
-  createSemanticRouter,
-  type Intent,
-  type RouteResult,
-  type RouterConfig,
-} from './semantic-router.js';
-
 /**
  * MoVector availability check (always returns true — all functionality is now pure TS)
  */

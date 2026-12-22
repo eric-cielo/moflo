@@ -14,27 +14,21 @@ import { errorDetail } from '../shared/utils/error-detail.js';
 // them at the resolved root so a subdirectory invocation doesn't report zeroes.
 import { resolveStateRoot } from '../services/project-root.js';
 import { generateId } from '../shared/utils/id.js';
+import { AGENT_SELECTOR_RETIRED, MODEL_SELECTOR_RETIRED } from '../mcp-tools/retired-tools.js';
+import { retiredCommand } from './retired.js';
 
 // Hook types
 const HOOK_TYPES = [
   { value: 'pre-edit', label: 'Pre-Edit', hint: 'Get context before editing files' },
   { value: 'post-edit', label: 'Post-Edit', hint: 'Record editing outcomes' },
   { value: 'pre-command', label: 'Pre-Command', hint: 'Assess risk before commands' },
-  { value: 'post-command', label: 'Post-Command', hint: 'Record command outcomes' },
-  { value: 'route', label: 'Route', hint: 'Route tasks to optimal agents' },
-  { value: 'explain', label: 'Explain', hint: 'Explain routing decisions' }
-];
-
-// Agent routing options
-const AGENT_TYPES = [
-  'coder', 'researcher', 'tester', 'reviewer', 'architect',
-  'security-auditor', 'coordinator', 'analyst', 'optimizer', 'planner',
+  { value: 'post-command', label: 'Post-Command', hint: 'Record command outcomes' }
 ];
 
 // Pre-edit subcommand
 const preEditCommand: Command = {
   name: 'pre-edit',
-  description: 'Get context and agent suggestions before editing a file',
+  description: 'Get context before editing a file',
   options: [
     {
       name: 'file',
@@ -77,7 +71,6 @@ const preEditCommand: Command = {
           fileExists: boolean;
           fileType: string;
           relatedFiles: string[];
-          suggestedAgents: string[];
           patterns: Array<{ pattern: string; confidence: number }>;
           risks: string[];
         };
@@ -373,287 +366,11 @@ const postCommandCommand: Command = {
   }
 };
 
-// Route subcommand
-const routeCommand: Command = {
-  name: 'route',
-  description: 'Route task to optimal agent using learned patterns',
-  options: [
-    {
-      name: 'task',
-      short: 't',
-      description: 'Task description (falls back to CLAUDE_USER_PROMPT env var)',
-      type: 'string',
-      required: false
-    },
-    {
-      name: 'context',
-      short: 'c',
-      description: 'Additional context',
-      type: 'string'
-    },
-    {
-      name: 'top-k',
-      short: 'K',
-      description: 'Number of top agent suggestions',
-      type: 'number',
-      default: 3
-    }
-  ],
-  examples: [
-    { command: 'flo hooks route -t "Fix authentication bug"', description: 'Route task to optimal agent' },
-    { command: 'flo hooks route -t "Optimize database queries" -K 5', description: 'Get top 5 suggestions' }
-  ],
-  action: async (ctx: CommandContext): Promise<CommandResult> => {
-    const task = ctx.args[0] || ctx.flags.task as string || process.env.CLAUDE_USER_PROMPT || '';
-    const topK = ctx.flags.topK as number || 3;
-
-    if (!task) {
-      // No task available (e.g. called from UserPromptSubmit hook with no prompt) — exit cleanly
-      return { success: true };
-    }
-
-    output.printInfo(`Routing task: ${output.highlight(task)}`);
-
-    try {
-      // Call MCP tool for routing
-      const result = await callMCPTool<{
-        task: string;
-        routing?: {
-          method: string;
-          backend?: string;
-          latencyMs: number;
-          throughput: string;
-        };
-        matchedPattern?: string;
-        semanticMatches?: Array<{
-          pattern: string;
-          score: number;
-        }>;
-        primaryAgent: {
-          type: string;
-          confidence: number;
-          reason: string;
-        };
-        alternativeAgents: Array<{
-          type: string;
-          confidence: number;
-          reason: string;
-        }>;
-        estimatedMetrics: {
-          successProbability: number;
-          estimatedDuration: string;
-          complexity: 'low' | 'medium' | 'high';
-        };
-      }>('hooks_route', {
-        task,
-        context: ctx.flags.context,
-        topK,
-        includeEstimates: true,
-      });
-
-      if (ctx.flags.format === 'json') {
-        output.printJson(result);
-        return { success: true, data: result };
-      }
-
-      // Show routing method info
-      if (result.routing) {
-        output.writeln();
-        output.writeln(output.bold('Routing Method'));
-        const methodDisplay = result.routing.method.startsWith('semantic')
-          ? output.success(`${result.routing.method} (${result.routing.backend || 'semantic'})`)
-          : 'keyword';
-        output.printList([
-          `Method: ${methodDisplay}`,
-          result.routing.backend ? `Backend: ${result.routing.backend}` : null,
-          `Latency: ${result.routing.latencyMs.toFixed(3)}ms`,
-          result.matchedPattern ? `Matched Pattern: ${result.matchedPattern}` : null,
-        ].filter(Boolean) as string[]);
-
-        // Show semantic matches if available
-        if (result.semanticMatches && result.semanticMatches.length > 0) {
-          output.writeln();
-          output.writeln(output.dim('Semantic Matches:'));
-          result.semanticMatches.forEach(m => {
-            output.writeln(`  ${m.pattern}: ${(m.score * 100).toFixed(1)}%`);
-          });
-        }
-      }
-
-      output.writeln();
-      output.printBox(
-        [
-          `Agent: ${output.highlight(result.primaryAgent.type)}`,
-          `Confidence: ${(result.primaryAgent.confidence * 100).toFixed(1)}%`,
-          `Reason: ${result.primaryAgent.reason}`
-        ].join('\n'),
-        'Primary Recommendation'
-      );
-
-      if (result.alternativeAgents.length > 0) {
-        output.writeln();
-        output.writeln(output.bold('Alternative Agents'));
-        output.printTable({
-          columns: [
-            { key: 'type', header: 'Agent Type', width: 20 },
-            { key: 'confidence', header: 'Confidence', width: 12, align: 'right', format: (v) => `${(Number(v) * 100).toFixed(1)}%` },
-            { key: 'reason', header: 'Reason', width: 35 }
-          ],
-          data: result.alternativeAgents
-        });
-      }
-
-      if (result.estimatedMetrics) {
-        output.writeln();
-        output.writeln(output.bold('Estimated Metrics'));
-        output.printList([
-          `Success Probability: ${(result.estimatedMetrics.successProbability * 100).toFixed(1)}%`,
-          `Estimated Duration: ${result.estimatedMetrics.estimatedDuration}`,
-          `Complexity: ${result.estimatedMetrics.complexity.toUpperCase()}`
-        ]);
-      }
-
-      return { success: true, data: result };
-    } catch (error) {
-      if (error instanceof MCPClientError) {
-        output.printError(`Routing failed: ${error.message}`);
-      } else {
-        output.printError(`Unexpected error: ${String(error)}`);
-      }
-      return { success: false, exitCode: 1 };
-    }
-  }
-};
-
-// Explain subcommand
-const explainCommand: Command = {
-  name: 'explain',
-  description: 'Explain routing decision with transparency',
-  options: [
-    {
-      name: 'task',
-      short: 't',
-      description: 'Task description',
-      type: 'string',
-      required: true
-    },
-    {
-      name: 'agent',
-      short: 'a',
-      description: 'Agent type to explain',
-      type: 'string'
-    },
-    {
-      name: 'verbose',
-      short: 'v',
-      description: 'Verbose explanation',
-      type: 'boolean',
-      default: false
-    }
-  ],
-  examples: [
-    { command: 'flo hooks explain -t "Fix authentication bug"', description: 'Explain routing decision' },
-    { command: 'flo hooks explain -t "Optimize queries" -a coder --verbose', description: 'Verbose explanation for specific agent' }
-  ],
-  action: async (ctx: CommandContext): Promise<CommandResult> => {
-    const task = ctx.args[0] || ctx.flags.task as string;
-
-    if (!task) {
-      output.printError('Task description is required. Use --task or -t flag.');
-      return { success: false, exitCode: 1 };
-    }
-
-    output.printInfo(`Explaining routing for: ${output.highlight(task)}`);
-
-    try {
-      // Call MCP tool for explanation
-      const result = await callMCPTool<{
-        task: string;
-        explanation: string;
-        factors: Array<{
-          factor: string;
-          weight: number;
-          value: number;
-          impact: string;
-        }>;
-        patterns: Array<{
-          pattern: string;
-          matchScore: number;
-          examples: string[];
-        }>;
-        decision: {
-          agent: string;
-          confidence: number;
-          reasoning: string[];
-        };
-      }>('hooks_explain', {
-        task,
-        agent: ctx.flags.agent,
-        verbose: ctx.flags.verbose || false,
-      });
-
-      if (ctx.flags.format === 'json') {
-        output.printJson(result);
-        return { success: true, data: result };
-      }
-
-      output.writeln();
-      output.writeln(output.bold('Decision Explanation'));
-      output.writeln();
-      output.writeln(result.explanation);
-
-      output.writeln();
-      output.printBox(
-        [
-          `Agent: ${output.highlight(result.decision.agent)}`,
-          `Confidence: ${(result.decision.confidence * 100).toFixed(1)}%`
-        ].join('\n'),
-        'Final Decision'
-      );
-
-      if (result.decision.reasoning.length > 0) {
-        output.writeln();
-        output.writeln(output.bold('Reasoning Steps'));
-        output.printList(result.decision.reasoning.map((r, i) => `${i + 1}. ${r}`));
-      }
-
-      if (result.factors.length > 0) {
-        output.writeln();
-        output.writeln(output.bold('Decision Factors'));
-        output.printTable({
-          columns: [
-            { key: 'factor', header: 'Factor', width: 20 },
-            { key: 'weight', header: 'Weight', width: 10, align: 'right', format: (v) => `${(Number(v) * 100).toFixed(0)}%` },
-            { key: 'value', header: 'Value', width: 10, align: 'right', format: (v) => Number(v).toFixed(2) },
-            { key: 'impact', header: 'Impact', width: 25 }
-          ],
-          data: result.factors
-        });
-      }
-
-      if (result.patterns.length > 0 && ctx.flags.verbose) {
-        output.writeln();
-        output.writeln(output.bold('Matched Patterns'));
-        result.patterns.forEach((p, i) => {
-          output.writeln();
-          output.writeln(`${i + 1}. ${output.highlight(p.pattern)} (${(p.matchScore * 100).toFixed(1)}% match)`);
-          if (p.examples.length > 0) {
-            output.printList(p.examples.slice(0, 3).map(e => output.dim(`  ${e}`)));
-          }
-        });
-      }
-
-      return { success: true, data: result };
-    } catch (error) {
-      if (error instanceof MCPClientError) {
-        output.printError(`Explanation failed: ${error.message}`);
-      } else {
-        output.printError(`Unexpected error: ${String(error)}`);
-      }
-      return { success: false, exitCode: 1 };
-    }
-  }
-};
+// Model and agent selectors, retired in #1551.
+const retiredSelectorCommands: Command[] = [
+  ...['route', 'route-task', 'explain'].map(name => retiredCommand(name, AGENT_SELECTOR_RETIRED)),
+  ...['model-route', 'model-outcome', 'model-stats'].map(name => retiredCommand(name, MODEL_SELECTOR_RETIRED)),
+];
 
 // Pretrain subcommand
 const pretrainCommand: Command = {
@@ -984,11 +701,6 @@ const metricsCommand: Command = {
           failed: number;
           avgConfidence: number;
         };
-        agents: {
-          routingAccuracy: number;
-          totalRoutes: number;
-          topAgent: string;
-        };
         commands: {
           totalExecuted: number;
           successRate: number;
@@ -1017,22 +729,6 @@ const metricsCommand: Command = {
           { metric: 'Successful', value: output.success(String(result.patterns.successful)) },
           { metric: 'Failed', value: output.error(String(result.patterns.failed)) },
           { metric: 'Avg Confidence', value: `${(result.patterns.avgConfidence * 100).toFixed(1)}%` }
-        ]
-      });
-
-      output.writeln();
-
-      // Agent routing section
-      output.writeln(output.bold('🤖 Agent Routing'));
-      output.printTable({
-        columns: [
-          { key: 'metric', header: 'Metric', width: 25 },
-          { key: 'value', header: 'Value', width: 20, align: 'right' }
-        ],
-        data: [
-          { metric: 'Routing Accuracy', value: `${(result.agents.routingAccuracy * 100).toFixed(1)}%` },
-          { metric: 'Total Routes', value: result.agents.totalRoutes },
-          { metric: 'Top Agent', value: output.highlight(result.agents.topAgent) }
         ]
       });
 
@@ -1293,7 +989,7 @@ const listCommand: Command = {
 // Pre-task subcommand
 const preTaskCommand: Command = {
   name: 'pre-task',
-  description: 'Record task start and get agent suggestions',
+  description: 'Record task start and estimate its complexity',
   options: [
     {
       name: 'task-id',
@@ -1308,18 +1004,10 @@ const preTaskCommand: Command = {
       description: 'Task description',
       type: 'string',
       required: true
-    },
-    {
-      name: 'auto-spawn',
-      short: 'a',
-      description: 'Auto-spawn suggested agents',
-      type: 'boolean',
-      default: false
     }
   ],
   examples: [
-    { command: 'flo hooks pre-task -i task-123 -d "Fix auth bug"', description: 'Record task start' },
-    { command: 'flo hooks pre-task -i task-456 -d "Implement feature" --auto-spawn', description: 'With auto-spawn' }
+    { command: 'flo hooks pre-task -i task-123 -d "Fix auth bug"', description: 'Record task start' }
   ],
   action: async (ctx: CommandContext): Promise<CommandResult> => {
     const taskId = ctx.flags.taskId as string;
@@ -1336,11 +1024,6 @@ const preTaskCommand: Command = {
       const result = await callMCPTool<{
         taskId: string;
         description: string;
-        suggestedAgents: Array<{
-          type: string;
-          confidence: number;
-          reason: string;
-        }>;
         complexity: 'low' | 'medium' | 'high';
         estimatedDuration: string;
         risks: string[];
@@ -1348,7 +1031,6 @@ const preTaskCommand: Command = {
       }>('hooks_pre-task', {
         taskId,
         description,
-        autoSpawn: ctx.flags.autoSpawn || false,
         timestamp: Date.now(),
       });
 
@@ -1368,19 +1050,6 @@ const preTaskCommand: Command = {
         'Task Registered'
       );
 
-      if (result.suggestedAgents.length > 0) {
-        output.writeln();
-        output.writeln(output.bold('Suggested Agents'));
-        output.printTable({
-          columns: [
-            { key: 'type', header: 'Agent Type', width: 20 },
-            { key: 'confidence', header: 'Confidence', width: 12, align: 'right', format: (v) => `${(Number(v) * 100).toFixed(1)}%` },
-            { key: 'reason', header: 'Reason', width: 35 }
-          ],
-          data: result.suggestedAgents
-        });
-      }
-
       if (result.risks.length > 0) {
         output.writeln();
         output.writeln(output.bold(output.error('Potential Risks')));
@@ -1391,56 +1060,6 @@ const preTaskCommand: Command = {
         output.writeln();
         output.writeln(output.bold('Recommendations'));
         output.printList(result.recommendations);
-      }
-
-      // Enhanced model routing with Agent Booster AST (ADR-026)
-      try {
-        const { getEnhancedModelRouter } = await import('../movector/enhanced-model-router.js');
-        const router = getEnhancedModelRouter();
-        const routeResult = await router.route(description, { filePath: ctx.flags.file as string });
-
-        output.writeln();
-        output.writeln(output.bold('Intelligent Model Routing'));
-
-        if (routeResult.tier === 1) {
-          // Agent Booster can handle this task - skip LLM entirely
-          output.writeln(output.success(`  Tier 1: Agent Booster (WASM)`));
-          output.writeln(output.dim(`  Intent: ${routeResult.agentBoosterIntent?.type}`));
-          output.writeln(output.dim(`  Latency: <1ms | Cost: $0`));
-          output.writeln();
-          output.writeln(output.dim('─'.repeat(60)));
-          output.writeln(output.bold(output.success(`[AGENT_BOOSTER_AVAILABLE] Skip LLM - use Agent Booster for "${routeResult.agentBoosterIntent?.type}"`)));
-          output.writeln(output.dim(`Confidence: ${(routeResult.confidence * 100).toFixed(0)}% | Intent: ${routeResult.agentBoosterIntent?.description}`));
-          output.writeln(output.dim('─'.repeat(60)));
-        } else {
-          // LLM required - show tier and model recommendation
-          output.writeln(`  Tier ${routeResult.tier}: ${routeResult.handler.toUpperCase()}`);
-          output.writeln(output.dim(`  Complexity: ${((routeResult.complexity || 0) * 100).toFixed(0)}%`));
-          output.writeln(output.dim(`  Est. Latency: ${routeResult.estimatedLatencyMs}ms | Cost: $${routeResult.estimatedCost.toFixed(4)}`));
-          output.writeln();
-
-          // Clear instruction for Claude
-          output.writeln(output.dim('─'.repeat(60)));
-          output.writeln(output.bold(output.success(`[TASK_MODEL_RECOMMENDATION] Use model="${routeResult.model}" for this task`)));
-          output.writeln(output.dim(`Complexity: ${((routeResult.complexity || 0) * 100).toFixed(0)}% | Confidence: ${(routeResult.confidence * 100).toFixed(0)}%`));
-          output.writeln(output.dim('─'.repeat(60)));
-        }
-
-        // Add routing result for programmatic use
-        (result as Record<string, unknown>).routeResult = routeResult;
-        (result as Record<string, unknown>).recommendedModel = routeResult.model;
-        (result as Record<string, unknown>).modelRouting = {
-          tier: routeResult.tier,
-          handler: routeResult.handler,
-          model: routeResult.model,
-          confidence: routeResult.confidence,
-          complexity: routeResult.complexity,
-          reasoning: routeResult.reasoning,
-          canSkipLLM: routeResult.canSkipLLM,
-          agentBoosterIntent: routeResult.agentBoosterIntent
-        };
-      } catch {
-        // Enhanced router not available, skip recommendation
       }
 
       return { success: true, data: result };
@@ -1741,10 +1360,10 @@ const sessionRestoreCommand: Command = {
   }
 };
 
-// Intelligence subcommand (SONA, MoE, HNSW)
+// Intelligence subcommand (SONA, HNSW)
 const intelligenceCommand: Command = {
   name: 'intelligence',
-  description: 'MoVector intelligence system (SONA, MoE, HNSW ANN search)',
+  description: 'MoVector intelligence system (SONA, HNSW ANN search)',
   options: [
     {
       name: 'mode',
@@ -1757,12 +1376,6 @@ const intelligenceCommand: Command = {
     {
       name: 'enable-sona',
       description: 'Enable SONA sub-0.05ms learning',
-      type: 'boolean',
-      default: true
-    },
-    {
-      name: 'enable-moe',
-      description: 'Enable Mixture of Experts routing',
       type: 'boolean',
       default: true
     },
@@ -1812,7 +1425,6 @@ const intelligenceCommand: Command = {
     const forceTraining = ctx.flags.train as boolean;
     const reset = ctx.flags.reset as boolean;
     const enableSona = ctx.flags.enableSona as boolean ?? true;
-    const enableMoe = ctx.flags.enableMoe as boolean ?? true;
     const enableHnsw = ctx.flags.enableHnsw as boolean ?? true;
     const embeddingProvider = ctx.flags.embeddingProvider as string || 'transformers';
 
@@ -1861,13 +1473,6 @@ const intelligenceCommand: Command = {
             patternsLearned: number;
             avgQuality: number;
           };
-          moe: {
-            enabled: boolean;
-            status: string;
-            expertsActive: number;
-            routingAccuracy: number;
-            loadBalance: number;
-          };
           hnsw: {
             enabled: boolean;
             status: string;
@@ -1887,7 +1492,6 @@ const intelligenceCommand: Command = {
       }>('hooks_intelligence', {
         mode,
         enableSona,
-        enableMoe,
         enableHnsw,
         embeddingProvider,
         forceTraining,
@@ -1935,27 +1539,6 @@ const intelligenceCommand: Command = {
             { metric: 'Trajectories', value: sona.trajectoriesRecorded ?? 0 },
             { metric: 'Patterns Learned', value: sona.patternsLearned ?? 0 },
             { metric: 'Avg Quality', value: `${((sona.avgQuality ?? 0) * 100).toFixed(1)}%` }
-          ]
-        });
-      } else {
-        output.writeln(output.dim('  Disabled'));
-      }
-
-      // MoE Component
-      output.writeln();
-      output.writeln(output.bold('🔀 Mixture of Experts (MoE)'));
-      const moe = result.components?.moe;
-      if (moe?.enabled) {
-        output.printTable({
-          columns: [
-            { key: 'metric', header: 'Metric', width: 25 },
-            { key: 'value', header: 'Value', width: 20, align: 'right' }
-          ],
-          data: [
-            { metric: 'Status', value: formatIntelligenceStatus(moe.status) },
-            { metric: 'Active Experts', value: moe.expertsActive ?? 0 },
-            { metric: 'Routing Accuracy', value: `${((moe.routingAccuracy ?? 0) * 100).toFixed(1)}%` },
-            { metric: 'Load Balance', value: `${((moe.loadBalance ?? 0) * 100).toFixed(1)}%` }
           ]
         });
       } else {
@@ -3590,24 +3173,6 @@ const statuslineCommand: Command = {
 
 // Backward-compatible aliases for v2 hooks
 // These ensure old settings.json files continue to work
-const routeTaskCommand: Command = {
-  name: 'route-task',
-  description: '(DEPRECATED: Use "route" instead) Route task to optimal agent',
-  options: routeCommand.options,
-  examples: [
-    { command: 'flo hooks route-task --auto-swarm true', description: 'Route with auto-swarm (v2 compat)' },
-  ],
-  action: async (ctx: CommandContext): Promise<CommandResult> => {
-    // Silently handle v2-specific flags that don't exist in v3
-    // --auto-swarm, --detect-complexity are ignored but don't fail
-    if (routeCommand.action) {
-      const result = await routeCommand.action(ctx);
-      return result || { success: true };
-    }
-    return { success: true };
-  }
-};
-
 const sessionStartCommand: Command = {
   name: 'session-start',
   description: '(DEPRECATED: Use "session-restore" instead) Start/restore session',
@@ -3737,236 +3302,6 @@ const tokenOptimizeCommand: Command = {
     }
 
     return { success: true, data: { config, stats } };
-  }
-};
-
-// Model Router command - intelligent model selection (haiku/sonnet/opus)
-const modelRouteCommand: Command = {
-  name: 'model-route',
-  description: 'Route task to optimal Claude model (haiku/sonnet/opus) based on complexity',
-  options: [
-    { name: 'task', short: 't', type: 'string', description: 'Task description to route', required: true },
-    { name: 'context', short: 'c', type: 'string', description: 'Additional context' },
-    { name: 'prefer-cost', type: 'boolean', description: 'Prefer lower cost models' },
-    { name: 'prefer-quality', type: 'boolean', description: 'Prefer higher quality models' },
-  ],
-  examples: [
-    { command: 'flo hooks model-route -t "fix typo"', description: 'Route simple task (likely haiku)' },
-    { command: 'flo hooks model-route -t "architect auth system"', description: 'Route complex task (likely opus)' },
-  ],
-  action: async (ctx: CommandContext): Promise<CommandResult> => {
-    const task = ctx.args[0] || ctx.flags.task as string;
-    if (!task) {
-      output.printError('Task description required. Use --task or -t flag.');
-      return { success: false, exitCode: 1 };
-    }
-
-    output.printInfo(`Analyzing task complexity: ${output.highlight(task.slice(0, 50))}...`);
-
-    try {
-      const result = await callMCPTool<{
-        model: string;
-        complexity: number;
-        confidence: number;
-        reasoning: string;
-        costMultiplier?: number;
-        implementation?: string;
-      }>('hooks_model-route', {
-        task,
-        context: ctx.flags.context,
-        preferCost: ctx.flags.preferCost,
-        preferQuality: ctx.flags.preferQuality,
-      });
-
-      if (ctx.flags.format === 'json') {
-        output.printJson(result);
-        return { success: true, data: result };
-      }
-
-      output.writeln();
-
-      // Model icon based on selection
-      const modelIcons: Record<string, string> = {
-        haiku: '🌸',
-        sonnet: '📜',
-        opus: '🎭',
-      };
-      const model = result.model || 'sonnet';
-      const icon = modelIcons[model] || '🤖';
-
-      // Calculate cost savings compared to opus
-      const costMultipliers: Record<string, number> = { haiku: 0.04, sonnet: 0.2, opus: 1.0 };
-      const costSavings = model !== 'opus'
-        ? `${((1 - costMultipliers[model]) * 100).toFixed(0)}% vs opus`
-        : undefined;
-
-      // Determine complexity level
-      const complexityScore = typeof result.complexity === 'number' ? result.complexity : 0.5;
-      const complexityLevel = complexityScore > 0.7 ? 'high' : complexityScore > 0.4 ? 'medium' : 'low';
-
-      output.printBox(
-        [
-          `Selected Model: ${icon} ${output.bold(model.toUpperCase())}`,
-          `Confidence: ${(result.confidence * 100).toFixed(1)}%`,
-          `Complexity: ${complexityLevel} (${(complexityScore * 100).toFixed(0)}%)`,
-          costSavings ? `Cost Savings: ${costSavings}` : '',
-        ].filter(Boolean).join('\n'),
-        'Model Routing Result'
-      );
-
-      output.writeln();
-      output.writeln(output.bold('Reasoning'));
-      output.writeln(output.dim(result.reasoning || 'Based on task complexity analysis'));
-
-      if (result.implementation) {
-        output.writeln();
-        output.writeln(output.dim(`Implementation: ${result.implementation}`));
-      }
-
-      return { success: true, data: result };
-    } catch (error) {
-      if (error instanceof MCPClientError) {
-        output.printError(`Model routing failed: ${error.message}`);
-      } else {
-        output.printError(`Unexpected error: ${String(error)}`);
-      }
-      return { success: false, exitCode: 1 };
-    }
-  }
-};
-
-// Model Outcome command - record routing outcomes for learning
-const modelOutcomeCommand: Command = {
-  name: 'model-outcome',
-  description: 'Record model routing outcome for learning',
-  options: [
-    { name: 'task', short: 't', type: 'string', description: 'Task that was executed', required: true },
-    { name: 'model', short: 'm', type: 'string', description: 'Model that was used (haiku/sonnet/opus)', required: true },
-    { name: 'outcome', short: 'o', type: 'string', description: 'Outcome (success/failure/escalated)', required: true },
-    { name: 'quality', short: 'q', type: 'number', description: 'Quality score 0-1' },
-  ],
-  examples: [
-    { command: 'flo hooks model-outcome -t "fix typo" -m haiku -o success', description: 'Record successful haiku task' },
-    { command: 'flo hooks model-outcome -t "auth system" -m sonnet -o escalated', description: 'Record escalation to opus' },
-  ],
-  action: async (ctx: CommandContext): Promise<CommandResult> => {
-    const task = ctx.flags.task as string;
-    const model = ctx.flags.model as string;
-    const outcome = ctx.flags.outcome as string;
-
-    if (!task || !model || !outcome) {
-      output.printError('Task, model, and outcome are required.');
-      return { success: false, exitCode: 1 };
-    }
-
-    try {
-      const result = await callMCPTool<{ recorded: boolean; learningUpdate: string }>('hooks_model-outcome', {
-        task,
-        model,
-        outcome,
-        quality: ctx.flags.quality,
-      });
-
-      output.printSuccess(`Outcome recorded for ${model}: ${outcome}`);
-      if (result.learningUpdate) {
-        output.writeln(output.dim(result.learningUpdate));
-      }
-
-      return { success: true, data: result };
-    } catch (error) {
-      output.printError(`Failed to record outcome: ${String(error)}`);
-      return { success: false, exitCode: 1 };
-    }
-  }
-};
-
-// Model Stats command - view routing statistics
-const modelStatsCommand: Command = {
-  name: 'model-stats',
-  description: 'View model routing statistics and learning metrics',
-  options: [
-    { name: 'detailed', short: 'd', type: 'boolean', description: 'Show detailed breakdown' },
-  ],
-  examples: [
-    { command: 'flo hooks model-stats', description: 'View routing stats' },
-    { command: 'flo hooks model-stats --detailed', description: 'Show detailed breakdown' },
-  ],
-  action: async (ctx: CommandContext): Promise<CommandResult> => {
-    try {
-      const result = await callMCPTool<{
-        available: boolean;
-        message?: string;
-        totalDecisions?: number;
-        modelDistribution?: Record<string, number>;
-        avgComplexity?: number;
-        avgConfidence?: number;
-        circuitBreakerTrips?: number;
-      }>('hooks_model-stats', {
-        detailed: ctx.flags.detailed,
-      });
-
-      if (ctx.flags.format === 'json') {
-        output.printJson(result);
-        return { success: true, data: result };
-      }
-
-      if (!result.available) {
-        output.printWarning(result.message || 'Model router not available');
-        return { success: true, data: result };
-      }
-
-      // Calculate cost savings based on model distribution
-      const dist = result.modelDistribution || { haiku: 0, sonnet: 0, opus: 0 };
-      const totalTasks = result.totalDecisions || 0;
-      const costMultipliers: Record<string, number> = { haiku: 0.04, sonnet: 0.2, opus: 1.0 };
-
-      let totalCost = 0;
-      let maxCost = totalTasks; // If all were opus
-      for (const [model, count] of Object.entries(dist)) {
-        if (model !== 'inherit') {
-          totalCost += count * (costMultipliers[model] || 1);
-        }
-      }
-      const costSavings = maxCost > 0 ? ((1 - totalCost / maxCost) * 100).toFixed(1) : '0';
-
-      output.writeln();
-      output.printBox(
-        [
-          `Total Tasks Routed: ${totalTasks}`,
-          `Avg Complexity: ${((result.avgComplexity || 0) * 100).toFixed(1)}%`,
-          `Avg Confidence: ${((result.avgConfidence || 0) * 100).toFixed(1)}%`,
-          `Cost Savings: ${costSavings}% vs all-opus`,
-          `Circuit Breaker Trips: ${result.circuitBreakerTrips || 0}`,
-        ].join('\n'),
-        'Model Routing Statistics'
-      );
-
-      if (dist && Object.keys(dist).length > 0) {
-        output.writeln();
-        output.writeln(output.bold('Model Distribution'));
-        output.printTable({
-          columns: [
-            { key: 'model', header: 'Model', width: 10 },
-            { key: 'count', header: 'Tasks', width: 8, align: 'right' },
-            { key: 'percentage', header: '%', width: 8, align: 'right' },
-            { key: 'costMultiplier', header: 'Cost', width: 8, align: 'right' },
-          ],
-          data: Object.entries(dist)
-            .filter(([model]) => model !== 'inherit')
-            .map(([model, count]) => ({
-              model: model.toUpperCase(),
-              count,
-              percentage: totalTasks > 0 ? `${((count / totalTasks) * 100).toFixed(1)}%` : '0%',
-              costMultiplier: `${costMultipliers[model] || 1}x`,
-            })),
-        });
-      }
-
-      return { success: true, data: result };
-    } catch (error) {
-      output.printError(`Failed to get stats: ${String(error)}`);
-      return { success: false, exitCode: 1 };
-    }
   }
 };
 
@@ -4178,8 +3513,6 @@ export const hooksCommand: Command = {
     postTaskCommand,
     sessionEndCommand,
     sessionRestoreCommand,
-    routeCommand,
-    explainCommand,
     pretrainCommand,
     buildAgentsCommand,
     metricsCommand,
@@ -4195,12 +3528,8 @@ export const hooksCommand: Command = {
     coverageGapsCommand,
     // Token optimization
     tokenOptimizeCommand,
-    // Model routing (tiny-dancer integration)
-    modelRouteCommand,
-    modelOutcomeCommand,
-    modelStatsCommand,
+    ...retiredSelectorCommands,
     // Backward-compatible aliases for v2
-    routeTaskCommand,
     sessionStartCommand,
     preBashCommand,
     postBashCommand,
@@ -4212,7 +3541,6 @@ export const hooksCommand: Command = {
   options: [],
   examples: [
     { command: 'flo hooks pre-edit -f src/utils.ts', description: 'Get context before editing' },
-    { command: 'flo hooks route -t "Fix authentication bug"', description: 'Route task to optimal agent' },
     { command: 'flo hooks pretrain', description: 'Bootstrap intelligence from repository' },
     { command: 'flo hooks metrics --v3-dashboard', description: 'View V3 performance metrics' }
   ],
@@ -4220,7 +3548,7 @@ export const hooksCommand: Command = {
     output.writeln();
     output.writeln(output.bold('Self-Learning Hooks System'));
     output.writeln();
-    output.writeln('Intelligent spell automation with pattern learning and adaptive routing');
+    output.writeln('Intelligent spell automation with pattern learning');
     output.writeln();
     output.writeln('Usage: flo hooks <subcommand> [options]');
     output.writeln();
@@ -4230,12 +3558,10 @@ export const hooksCommand: Command = {
       `${output.highlight('post-edit')}       - Record editing outcomes for learning`,
       `${output.highlight('pre-command')}     - Assess risk before executing commands`,
       `${output.highlight('post-command')}    - Record command execution outcomes`,
-      `${output.highlight('pre-task')}        - Record task start and get agent suggestions`,
+      `${output.highlight('pre-task')}        - Record task start and estimate its complexity`,
       `${output.highlight('post-task')}       - Record task completion for learning`,
       `${output.highlight('session-end')}     - End current session and persist state`,
       `${output.highlight('session-restore')} - Restore a previous session`,
-      `${output.highlight('route')}           - Route tasks to optimal agents`,
-      `${output.highlight('explain')}         - Explain routing decisions`,
       `${output.highlight('pretrain')}        - Bootstrap intelligence from repository`,
       `${output.highlight('build-agents')}    - Generate optimized agent configs`,
       `${output.highlight('metrics')}         - View learning metrics dashboard`,
@@ -4248,9 +3574,6 @@ export const hooksCommand: Command = {
       `${output.highlight('coverage-suggest')}- Suggest coverage improvements`,
       `${output.highlight('coverage-gaps')}   - List all coverage gaps with agents`,
       `${output.highlight('token-optimize')} - Token optimization (30-50% savings)`,
-      `${output.highlight('model-route')}    - Route to optimal model (haiku/sonnet/opus)`,
-      `${output.highlight('model-outcome')}  - Record model routing outcome`,
-      `${output.highlight('model-stats')}    - View model routing statistics`,
       '',
       output.bold('Learning:'),
       `${output.highlight('learn')}          - Store a learning pattern`,

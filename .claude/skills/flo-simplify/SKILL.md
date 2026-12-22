@@ -97,7 +97,7 @@ Do **not** escalate to NORMAL or DEEP on a validation pass. If the fix is so str
 
 ## Phase 2.7: Model selection
 
-**Use the model the classifier returned.** The classifier IS the router for this skill — no separate router call needed. Possible outputs:
+**Use the model the classifier returned.** It sizes the review to the diff, so this is the one place moflo picks a model instead of using the user's. Possible outputs:
 
 - `sonnet` (default) — real logic changes, single agent or four-agent fan-out.
 - `haiku` — mostly-relocation diffs (mechanical moves where pattern-matching beats deep reasoning, ~5x cheaper).
@@ -113,13 +113,13 @@ The classifier proved the diff is below the review-value threshold. Print one co
 ### Validation pass: confirm clean
 Run the four checks (reuse / quality / efficiency / correctness) yourself, in one pass, against the post-fix diff. Most validation passes are clean — the goal is to confirm fixes didn't introduce new concerns, not to fan out. Budget: ~30 seconds, no Agent calls.
 
-### SMALL: one agent (model from router)
-Launch a SINGLE Agent with subagent_type `reviewer`, passing the model returned by Phase 2.7's router call. Cap the agent's tool budget by being explicit:
+### SMALL: one agent (model from classifier)
+Launch a SINGLE Agent with subagent_type `reviewer`, passing the model from Phase 2.7. Cap the agent's tool budget by being explicit:
 
 ```
 Agent — {
   subagent_type: "reviewer",
-  model: "<from router, typically 'sonnet'>",
+  model: "<from classifier, typically 'sonnet'>",
   prompt: "Review this diff for reuse, quality, and efficiency. <diff inline>. Flag specific issues as file:line + 1-line description. Max 5 file reads. Under 200 words. Skip cosmetic style. Don't suggest cross-cutting refactors of code outside this diff."
 }
 ```
@@ -128,8 +128,8 @@ For critical-surface files, prepend a 1-line risk note to the prompt (e.g., "Thi
 
 Budget: ~1 minute.
 
-### NORMAL: four parallel agents (model from router, applied to all)
-Launch four agents in a single message — Reuse, Quality, Efficiency, Correctness — passing the full diff and the same routed `model` to each. Each agent gets the same tool-budget cap as SMALL.
+### NORMAL: four parallel agents (model from classifier, applied to all)
+Launch four agents in a single message — Reuse, Quality, Efficiency, Correctness — passing the full diff and the same `model` to each. Each agent gets the same tool-budget cap as SMALL.
 
 **Reuse**: existing helpers/utilities that should be used instead; duplicated patterns; new functions that re-implement something already in the codebase.
 

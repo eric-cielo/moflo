@@ -1,7 +1,7 @@
 ---
 name: planner
 color: "#4ECDC4"
-description: Strategic planning and task orchestration agent
+description: Breaks a large or unclear request into ordered steps with dependencies and risks. Use before implementation starts, not for writing code.
 ---
 
 ## Operating context (moflo)

@@ -10,9 +10,6 @@ import { liveAgents } from './coordinator-views.js';
 import type { AgentType, AgentStatus } from '../swarm/types.js';
 import type { AgentDomain } from '../swarm/unified-coordinator.js';
 
-// Model types matching Claude Agent SDK
-type ClaudeModel = 'haiku' | 'sonnet' | 'opus' | 'inherit';
-
 // Below this floor, agents are reported as 'unhealthy' rather than 'degraded'.
 const DEGRADED_FLOOR = 0.3;
 
@@ -77,121 +74,10 @@ export function validateAgentType(value: unknown): AgentTypeValidation {
   return { ok: true };
 }
 
-// Default model mappings for agent types (can be overridden)
-const AGENT_TYPE_MODEL_DEFAULTS: Record<string, ClaudeModel> = {
-  // Complex agents → opus
-  'architect': 'opus',
-  'system-architect': 'opus',
-  'core-architect': 'opus',
-  // Medium complexity → sonnet
-  'coder': 'sonnet',
-  'reviewer': 'sonnet',
-  'researcher': 'sonnet',
-  'tester': 'sonnet',
-  'analyst': 'sonnet',
-  // Simple/fast agents → haiku
-  'formatter': 'haiku',
-  'linter': 'haiku',
-  'documenter': 'haiku',
-};
-
-// Lazy-loaded model router
-let modelRouterInstance: Awaited<ReturnType<typeof import('../movector/model-router.js').getModelRouter>> | null = null;
-
-async function getModelRouter() {
-  if (!modelRouterInstance) {
-    try {
-      const { getModelRouter } = await import('../movector/model-router.js');
-      modelRouterInstance = getModelRouter();
-    } catch (e) {
-      // Log but don't fail - model router is optional
-      console.error('[agent-tools] Model router load failed:', (e as Error).message);
-    }
-  }
-  return modelRouterInstance;
-}
-
-/**
- * Determine model for agent based on (ADR-026 3-tier routing):
- * 1. Explicit model in config
- * 2. Enhanced task-based routing with Agent Booster AST (if task provided)
- * 3. Agent type defaults
- * 4. Fallback to sonnet
- */
-async function determineAgentModel(
-  agentType: string,
-  config: Record<string, unknown>,
-  task?: string
-): Promise<{
-  model: ClaudeModel;
-  routedBy: 'explicit' | 'router' | 'agent-booster' | 'default';
-  canSkipLLM?: boolean;
-  agentBoosterIntent?: string;
-  tier?: 1 | 2 | 3;
-  /** Circuit-breaker-aware failover chain, present when the basic router ran. */
-  fallbackModel?: ClaudeModel[];
-}> {
-  // 1. Explicit model in config
-  if (config.model && ['haiku', 'sonnet', 'opus', 'inherit'].includes(config.model as string)) {
-    return { model: config.model as ClaudeModel, routedBy: 'explicit' };
-  }
-
-  // 2. Enhanced task-based routing with Agent Booster AST
-  if (task) {
-    try {
-      // Try enhanced router first (includes Agent Booster detection)
-      const { getEnhancedModelRouter } = await import('../movector/enhanced-model-router.js');
-      const enhancedRouter = getEnhancedModelRouter();
-      const routeResult = await enhancedRouter.route(task, { filePath: config.filePath as string });
-
-      if (routeResult.tier === 1 && routeResult.canSkipLLM) {
-        // Agent Booster can handle this task
-        return {
-          model: 'haiku', // Use haiku as fallback if AB fails
-          routedBy: 'agent-booster',
-          canSkipLLM: true,
-          agentBoosterIntent: routeResult.agentBoosterIntent?.type,
-          tier: 1,
-        };
-      }
-
-      return {
-        model: routeResult.model!,
-        routedBy: 'router',
-        tier: routeResult.tier,
-      };
-    } catch {
-      // Enhanced router not available, try basic router
-      const router = await getModelRouter();
-      if (router) {
-        try {
-          const result = await router.route(task);
-          return {
-            model: result.model,
-            routedBy: 'router',
-            fallbackModel: result.fallbackModel,
-          };
-        } catch {
-          // Fall through to defaults on router error
-        }
-      }
-    }
-  }
-
-  // 3. Agent type defaults
-  const defaultModel = AGENT_TYPE_MODEL_DEFAULTS[agentType];
-  if (defaultModel) {
-    return { model: defaultModel, routedBy: 'default' };
-  }
-
-  // 4. Fallback to sonnet (balanced)
-  return { model: 'sonnet', routedBy: 'default' };
-}
-
 export const agentTools: MCPTool[] = [
   {
     name: 'agent_spawn',
-    description: 'Spawn a new agent with intelligent model selection',
+    description: 'Register a new agent with the swarm coordinator',
     category: 'agent',
     inputSchema: {
       type: 'object',
@@ -202,10 +88,9 @@ export const agentTools: MCPTool[] = [
         domain: { type: 'string', description: 'Agent domain' },
         model: {
           type: 'string',
-          enum: ['haiku', 'sonnet', 'opus', 'inherit'],
-          description: 'Claude model to use (haiku=fast/cheap, sonnet=balanced, opus=most capable)'
+          description: 'Model to record for this agent. Leave it out to use the model the user chose in Claude'
         },
-        task: { type: 'string', description: 'Task description for intelligent model routing' },
+        task: { type: 'string', description: 'Task description, recorded with the agent' },
       },
       required: ['agentType'],
     },
@@ -225,9 +110,9 @@ export const agentTools: MCPTool[] = [
         config.model = input.model;
       }
 
-      const task = (input.task as string) || (config.task as string) || undefined;
-
-      const routingResult = await determineAgentModel(agentType, config, task);
+      if (input.task) {
+        config.task = input.task;
+      }
 
       // Base-36 slicing of Math.random() was observably colliding under burst
       // spawns (Story #801). Kept inline rather than routed through
@@ -250,8 +135,6 @@ export const agentTools: MCPTool[] = [
           domain: input.domain as AgentDomain | undefined,
           metadata: {
             ...(config as Record<string, unknown>),
-            model: routingResult.model,
-            modelRoutedBy: routingResult.routedBy,
             bootstrap: SUBAGENT_BOOTSTRAP_DIRECTIVE,
           },
         });
@@ -264,13 +147,6 @@ export const agentTools: MCPTool[] = [
         };
       }
 
-      // Advisory failover chain surfaced to the orchestrator alongside `model`.
-      // Router-driven decisions carry a breaker-aware chain; other paths get a
-      // static capability-ordered one (pure fn — no router instance needed).
-      const { staticFallbackChain } = await import('../movector/model-router.js');
-      const fallbackModel =
-        routingResult.fallbackModel ?? staticFallbackChain(routingResult.model);
-
       const response: Record<string, unknown> = {
         success: true,
         agentId: spawned.agentId,
@@ -278,21 +154,11 @@ export const agentTools: MCPTool[] = [
         domain: spawned.domain,
         status: spawned.status,
         spawned: spawned.spawned,
-        model: routingResult.model,
-        modelRoutedBy: routingResult.routedBy,
-        fallbackModel,
+        // Only what the caller asked for: moflo never picks a model (#1551).
+        ...(config.model ? { model: config.model } : {}),
         bootstrap: SUBAGENT_BOOTSTRAP_DIRECTIVE,
         createdAt: new Date().toISOString(),
       };
-
-      if (routingResult.canSkipLLM) {
-        response.canSkipLLM = true;
-        response.agentBoosterIntent = routingResult.agentBoosterIntent;
-        response.tier = routingResult.tier;
-        response.note = `Agent Booster can handle "${routingResult.agentBoosterIntent}" - use agent_booster_edit_file MCP tool`;
-      } else if (routingResult.tier) {
-        response.tier = routingResult.tier;
-      }
 
       return response;
     },

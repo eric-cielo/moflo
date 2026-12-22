@@ -1,7 +1,7 @@
 ---
 name: tester
 color: "#F39C12"
-description: Comprehensive testing and quality assurance specialist
+description: Writes and runs tests. Use for adding unit, integration, or end-to-end tests, covering edge cases, and diagnosing failing or flaky tests.
 ---
 
 ## Operating context (moflo)

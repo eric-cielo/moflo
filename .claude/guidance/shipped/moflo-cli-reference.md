@@ -116,9 +116,9 @@ The shipped agent roster — each is invoked via the `Agent` tool with `subagent
 ### Quality & Security
 `security-auditor`, `test-long-runner`
 
-### Agent Routing (Anti-Drift)
+### Which Agents to Use per Task
 
-The orchestrator is the calling Claude, not a named agent. Pick specialists from the roster above.
+**Pick specialists from the roster above; moflo never picks one for you.** The orchestrator is the calling Claude, not a named agent. Leave `model` out when you spawn one, so it uses the model the user chose, unless the user or a skill names another.
 
 | Code | Task        | Agents                                            |
 |------|-------------|---------------------------------------------------|
@@ -143,13 +143,11 @@ The orchestrator is the calling Claude, not a named agent. Pick specialists from
 | `post-edit`        | Record editing outcome for learning      | `--file`, `--success`, `--train-neural`     |
 | `pre-command`      | Assess risk before commands              | `--command`, `--validate-safety`            |
 | `post-command`     | Record command execution outcome         | `--command`, `--track-metrics`              |
-| `pre-task`         | Record task start, get agent suggestions | `--description`, `--coordinate-swarm`       |
+| `pre-task`         | Record task start, estimate complexity   | `--description`, `--coordinate-swarm`       |
 | `post-task`        | Record task completion for learning      | `--task-id`, `--success`, `--store-results` |
 | `session-start`    | Start/restore session                    | `--session-id`, `--auto-configure`          |
 | `session-end`      | End session and persist state            | `--generate-summary`, `--export-metrics`    |
 | `session-restore`  | Restore a previous session               | `--session-id`, `--latest`                  |
-| `route`            | Route task to optimal agent              | `--task`, `--context`, `--top-k`            |
-| `explain`          | Explain routing decision                 | `--topic`, `--detailed`                     |
 | `pretrain`         | Bootstrap intelligence from repo         | `--model-type`, `--epochs`                  |
 | `build-agents`     | Generate optimized agent configs         | `--agent-types`, `--focus`                  |
 | `metrics`          | View learning metrics dashboard          | `--v3-dashboard`, `--format`                |
@@ -192,7 +190,6 @@ a real findings UI, not a default-on background task.
 | Post-edit | `mcp__moflo__hooks_post-edit` | `file`, `trainNeural` |
 | Session-start | `mcp__moflo__hooks_session-start` | `sessionId` |
 | Session-end | `mcp__moflo__hooks_session-end` | `exportMetrics` |
-| Route | `mcp__moflo__hooks_route` | `task` |
 | Worker-dispatch | `mcp__moflo__hooks_worker-dispatch` | `trigger` |
 
 ---

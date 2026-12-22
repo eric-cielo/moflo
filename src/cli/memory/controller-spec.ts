@@ -44,7 +44,6 @@ export type CLIControllerName =
   | 'agentMemoryScope'
   | 'tieredCache'
   | 'hybridSearch'
-  | 'semanticRouter'
   | 'hierarchicalMemory'
   | 'memoryConsolidation'
   | 'batchOperations'

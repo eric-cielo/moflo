@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed — the model selector and the agent selector
+
+moflo guessed a model and an agent type from words in the task. The guesses were often wrong, and could
+override the model you chose in Claude Code. Claude already picks agents from their descriptions, so both
+selectors are gone.
+
+- **`agent_spawn` no longer returns a model** unless you pass one. It still registers the agent with the swarm.
+- **`/flo-simplify` still chooses the model for its reviewers**, by the size and kind of the change.
+- **Old names explain themselves** instead of failing: the MCP tools `hooks_route`, `hooks_explain`,
+  `hooks_model-route`, `hooks_model-outcome`, `hooks_model-stats`, `moflodb_route` and
+  `moflodb_semantic-route`, plus `flo route` and `flo hooks route`, `route-task`, `explain`, `model-route`,
+  `model-outcome` and `model-stats`.
+- **`models:`, `model_routing:` and `hooks.route` in `moflo.yaml` are ignored.** Existing files still work,
+  nothing is edited for you, and `flo healer` lists the settings you can delete.
+- **Agent descriptions now say when to use each agent**, because that is what Claude chooses by.
+- **`post-task` no longer reports a new pattern it did not save.**
+
 ### Added — hive-mind reviews by real agents
 
 - **`hive-mind_review`** has three independent agents judge the same work, each with a different job.

@@ -14,7 +14,7 @@ The two systems solve different problems. Never route a job to the wrong layer o
 | Pause/resume a multi-hour agent tree WITHIN a session | Native | Agent-tree checkpointing (beta) |
 | Pick up context ACROSS sessions ("where you left off") | MoFlo | Session-continuity digest |
 | Resume an interrupted `flo epic` from real progress | MoFlo | `epic-state` reconciled against git + the GitHub checklist |
-| Fail over to another model when a tier is unavailable | Native | `fallbackModel` — moflo's router emits the chain |
+| Fail over to another model when a tier is unavailable | Native | `fallbackModel` |
 
 **Rule:** native checkpoints govern *in-session* rollback of code and agent trees; moflo governs *cross-session* coordination and the durable learning record. They layer; they do not overlap.
 
@@ -56,18 +56,9 @@ Native 3-level nested subagents solve **process and context isolation for real, 
 
 ---
 
-## Model Routing Emits Native `fallbackModel` Chains
-
-MoFlo's model router already tracks per-tier circuit-breaker state. Its routing result carries a `fallbackModel` chain: an ordered, circuit-breaker-aware failover list that excludes the primary, drops `inherit` and zero-score tiers, and demotes any open-circuit tier to the tail.
-
-The chain is **advisory** — surfaced to the orchestrator via `hooks_model-route` and `agent_spawn`, then applied when spawning a real subagent. MoFlo never auto-launches a model itself; the orchestrator (or the native `Task` spawn) consumes the chain and maps it onto Claude Code's native `fallbackModel`. A healthy lower tier is always tried before a failing one.
-
----
-
 ## See Also
 
 - `.claude/guidance/moflo-epic-processing.md` — Epic orchestration whose `epic-state` + git reconciliation this doc frames against native checkpoints
 - `.claude/guidance/moflo-claude-swarm-cohesion.md` — Swarm/hive coordination model the "logical layer" note protects
 - `.claude/guidance/moflo-core-guidance.md` — CLI, hooks, swarm, memory, and config hub
-- `src/cli/movector/model-router.ts` — Router that emits the `fallbackModel` chain
 - `src/cli/commands/epic.ts` — Epic resume + git-branch reconciliation

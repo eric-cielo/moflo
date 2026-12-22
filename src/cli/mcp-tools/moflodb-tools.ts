@@ -253,35 +253,6 @@ export const moflodbCausalEdge: MCPTool = {
   },
 };
 
-// ===== moflodb_route — Route via SemanticRouter =====
-
-export const moflodbRoute: MCPTool = {
-  name: 'moflodb_route',
-  description: 'Route a task via MofloDb SemanticRouter or LearningSystem recommendAlgorithm',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      task: { type: 'string', description: 'Task description to route' },
-      context: { type: 'string', description: 'Additional context' },
-    },
-    required: ['task'],
-  },
-  handler: async (params: Record<string, unknown>) => {
-    try {
-      const task = validateString(params.task, 'task', 10_000);
-      if (!task) return { route: 'general', confidence: 0.5, agents: ['coder'], controller: 'error', error: 'task is required (non-empty string)' };
-      const bridge = await getBridge();
-      const result = await bridge.bridgeRouteTask({
-        task,
-        context: validateString(params.context, 'context', 10_000) ?? undefined,
-      });
-      return result ?? { route: 'general', confidence: 0.5, agents: ['coder'], controller: 'fallback' };
-    } catch (error) {
-      return { route: 'general', confidence: 0.5, agents: ['coder'], controller: 'error', error: sanitizeError(error) };
-    }
-  },
-};
-
 // ===== moflodb_session_start — Session with ReflexionMemory =====
 
 export const moflodbSessionStart: MCPTool = {
@@ -559,31 +530,6 @@ export const moflodbContextSynthesize: MCPTool = {
   },
 };
 
-// ===== moflodb_semantic_route — Route via SemanticRouter =====
-
-export const moflodbSemanticRoute: MCPTool = {
-  name: 'moflodb_semantic-route',
-  description: 'Route an input via MofloDb SemanticRouter for intent classification',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      input: { type: 'string', description: 'Input text to route' },
-    },
-    required: ['input'],
-  },
-  handler: async (params: Record<string, unknown>) => {
-    try {
-      const input = validateString(params.input, 'input', 10_000);
-      if (!input) return { route: null, error: 'input is required (non-empty string, max 10KB)' };
-      const bridge = await getBridge();
-      const result = await bridge.bridgeSemanticRoute({ input });
-      return result ?? { route: null, error: 'MofloDb bridge not available. Use hooks route instead.' };
-    } catch (error) {
-      return { route: null, error: sanitizeError(error) };
-    }
-  },
-};
-
 // ===== Export all tools =====
 
 export const moflodbTools: MCPTool[] = [
@@ -593,7 +539,6 @@ export const moflodbTools: MCPTool[] = [
   moflodbPatternSearch,
   moflodbFeedback,
   moflodbCausalEdge,
-  moflodbRoute,
   moflodbSessionStart,
   moflodbSessionEnd,
   moflodbHierarchicalStore,
@@ -601,5 +546,4 @@ export const moflodbTools: MCPTool[] = [
   moflodbConsolidate,
   moflodbBatch,
   moflodbContextSynthesize,
-  moflodbSemanticRoute,
 ];

@@ -85,7 +85,7 @@ Those three are the only verdicts: a partly met criterion is `FAIL`. Derive the 
 
 ## Step 5 — Record the outcome to memory
 
-Always store the result (feeds routing/learning and the SDD trail). **Store every attempt under its own key, before anything is fixed** — reusing a key overwrites the earlier FAIL, and the record then shows only passes. End the key with the current UTC time, to the second, as in `verify:login-timeout:20260803T220015`. Store it **twice over**: the prose summary in `value`, and the Step 4 table itself — unflattened — in `metadata`.
+Always store the result (feeds learning and the SDD trail). **Store every attempt under its own key, before anything is fixed** — reusing a key overwrites the earlier FAIL, and the record then shows only passes. End the key with the current UTC time, to the second, as in `verify:login-timeout:20260803T220015`. Store it **twice over**: the prose summary in `value`, and the Step 4 table itself — unflattened — in `metadata`.
 
 ```
 mcp__moflo__memory_store {
