@@ -3,6 +3,7 @@
  * Comprehensive initialization for MoFlo with Claude Code integration
  */
 
+import { AGENT_TEAMS_NOTICE } from '../services/hook-wiring.js';
 import type { Command, CommandContext, CommandResult } from '../types.js';
 import { output } from '../output.js';
 import { confirm, select, multiSelect, input } from '../prompt.js';
@@ -810,7 +811,7 @@ const upgradeCommand: Command = {
     {
       name: 'settings',
       short: 's',
-      description: 'Merge new settings (Agent Teams, hooks) into existing settings.json',
+      description: 'Merge new settings (hooks, memory) into existing settings.json',
       type: 'boolean',
       default: false,
     },
@@ -826,7 +827,7 @@ const upgradeCommand: Command = {
     } else if (addMissing) {
       output.writeln(output.dim('Updates helpers and adds any missing skills/agents/commands'));
     } else if (upgradeSettings) {
-      output.writeln(output.dim('Updates helpers and merges new settings (Agent Teams, hooks)'));
+      output.writeln(output.dim('Updates helpers and merges new settings (hooks, memory)'));
     } else {
       output.writeln(output.dim('Updates helpers while preserving your existing data'));
     }
@@ -921,9 +922,11 @@ const upgradeCommand: Command = {
       output.printSuccess('Your statusline helper has been updated to the latest version');
       output.printInfo('Existing metrics and learning data were preserved');
 
+      if (result.agentTeamsTurnedOff) output.printInfo(`moflo ${AGENT_TEAMS_NOTICE}`);
+
       // Show settings summary
       if (upgradeSettings && result.settingsUpdated && result.settingsUpdated.length > 0) {
-        output.printSuccess('Settings.json updated with new Agent Teams configuration');
+        output.printSuccess('Settings.json updated');
       }
 
       // Show summary for --add-missing
@@ -1028,7 +1031,7 @@ export const initCommand: Command = {
     { command: 'flo init skills --all', description: 'Install all available skills' },
     { command: 'flo init hooks --minimal', description: 'Create minimal hooks configuration' },
     { command: 'flo init upgrade', description: 'Update helpers while preserving data' },
-    { command: 'flo init upgrade --settings', description: 'Update helpers and merge new settings (Agent Teams)' },
+    { command: 'flo init upgrade --settings', description: 'Update helpers and merge new settings' },
     { command: 'flo init upgrade --verbose', description: 'Show detailed upgrade info' },
   ],
   action: initAction,

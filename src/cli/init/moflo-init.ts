@@ -32,7 +32,7 @@ import {
   computeHookBlockDrift,
   isHookBlockLocked,
 } from '../services/hook-block-hash.js';
-import { normalizeLegacyFileToolRules, rewriteIncorrectHookWiring, removeLegacyAttribution } from '../services/hook-wiring.js';
+import { AGENT_TEAMS_NOTICE, normalizeLegacyFileToolRules, removeAgentTeamsDefault, rewriteIncorrectHookWiring, removeLegacyAttribution } from '../services/hook-wiring.js';
 
 export { discoverTestDirs };
 
@@ -341,6 +341,7 @@ function generateHooks(root: string, force?: boolean, _answers?: MofloInitAnswer
   const strippedAttribution = removeLegacyAttribution(existing);
   // #1537 — legacy `Read(*)`/`Edit(*)`/… allow rules → bare tool names.
   const normalizedFileRules = normalizeLegacyFileToolRules(existing).length > 0;
+  const agentTeams = removeAgentTeamsDefault(existing);
 
   // Ensure statusLine + permissions/env scaffold is present — mirrors the
   // existing moflo-init.ts UX but no longer overwrites user values that are
@@ -357,7 +358,7 @@ function generateHooks(root: string, force?: boolean, _answers?: MofloInitAnswer
   }
 
   const dirty = rewroteCommands > 0 || added > 0 || removed > 0 || scaffoldAdded.length > 0
-    || strippedAttribution || normalizedFileRules;
+    || strippedAttribution || normalizedFileRules || agentTeams.changed;
   if (!dirty) {
     return { name: '.claude/settings.json', status: 'skipped', detail: 'already at canonical reference' };
   }
@@ -374,6 +375,8 @@ function generateHooks(root: string, force?: boolean, _answers?: MofloInitAnswer
   if (scaffoldAdded.length > 0) parts.push(`+scaffold (${scaffoldAdded.join(',')})`);
   if (strippedAttribution) parts.push('-attribution (#1398)');
   if (normalizedFileRules) parts.push('↻file-tool rules (#1537)');
+  if (agentTeams.changed) parts.push('-agent teams settings');
+  if (agentTeams.turnedOff) parts.push(`moflo ${AGENT_TEAMS_NOTICE}`);
   return { name: '.claude/settings.json', status: 'updated', detail: parts.join(', ') };
 }
 

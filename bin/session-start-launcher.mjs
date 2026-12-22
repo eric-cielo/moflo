@@ -1737,6 +1737,7 @@ try {
     // wired to gate.cjs directly skips session_id forwarding and deadlocks
     // the per-actor gate). Both passes share hook-wiring.js so doctor --fix,
     // upgrade-merge, and the launcher stay DRY.
+    let agentTeamsNotice = '';
     try {
       const hwPaths = [
         resolve(projectRoot, 'node_modules/moflo/dist/src/cli/services/hook-wiring.js'),
@@ -1782,6 +1783,14 @@ try {
             settingsChanges.push(`rewrote ${plural(rewritten.length, 'legacy file-tool permission rule')}`);
           }
         }
+        if (typeof mod.removeAgentTeamsDefault === 'function') {
+          const { changed, turnedOff } = mod.removeAgentTeamsDefault(settings);
+          if (changed) {
+            dirty = true;
+            settingsChanges.push('removed unused agent teams settings');
+          }
+          if (turnedOff) agentTeamsNotice = mod.AGENT_TEAMS_NOTICE;
+        }
       }
     } catch (err) {
       emitWarning(`hook-wiring repair skipped (${errMessage(err)})`);
@@ -1790,6 +1799,7 @@ try {
     if (dirty) {
       writeFileSync(settingsPath, JSON.stringify(settings, null, 2));
       emitMutation('updated .claude/settings.json', settingsChanges.join(', '));
+      if (agentTeamsNotice) emitMutation(agentTeamsNotice);
     }
   }
 } catch (err) {
