@@ -14,7 +14,7 @@ Prove the current change **actually does what it was supposed to** before it shi
 
 ## What satisfies the gate
 
-Invoking this skill (name `verify`) trips the `record-verify-run` hook, which flips the `verifyRun` state. **That alone does not open the gate**: `check-before-done` also requires the recorded verdict to be `PASS`, which reaches it from the `metadata.overall` your Step 5 store writes. So a run returning FAIL leaves `gh pr create` blocked — as it should, since the change did not meet its criteria — and a run that stores prose without `metadata` counts as *no verdict* and blocks too.
+Invoking this skill (name `verify`) trips the `record-verify-run` hook, which flips the `verifyRun` state. **That alone does not open the gate**: `check-before-done` also requires the recorded verdict to be `PASS`, which reaches it from the `metadata.overall` your Step 5 store writes. It checks that verdict against `metadata.criteria` as well: a PASS with no criteria, or with any criterion that is not `PASS`, is recorded as `UNVERIFIED`. So a run returning FAIL leaves `gh pr create` blocked — as it should, since the change did not meet its criteria — and a run that stores prose without `metadata` counts as *no verdict* and blocks too.
 
 **Only `/verify` satisfies it** — `/ward` and `/quicken` are targeted audits, not an end-to-end verification. A source edit *after* verifying invalidates both the flag and the verdict, so run `/verify` as the last step before the PR.
 
@@ -37,9 +37,11 @@ Resolve the criteria to check against, in priority order — **stop at the first
 | SDD **plan** | `flo sdd list` → the slug for this branch → read its `plan.md` "Acceptance Criteria" | `--sdd` runs |
 | SDD **spec** | same slug → `spec.md` "Acceptance Criteria" | spec authored, no plan criteria |
 | **Ticket** | `gh issue view <n>` → the `## Acceptance Criteria` section | plain `-v` run, no spec |
-| **Inferred** | derive 2–4 checkable criteria from the diff + PR intent, and say so | nothing above exists |
+| **Inferred** | derive 2–4 checkable criteria from what the user asked for, and say so | nothing above exists |
 
-Never hand-write the spec path — get it from `flo sdd` (Rule #1: the CLI builds every path with `path.join`). If an explicit `<issue-number | spec-slug>` argument was passed, use it directly.
+**Never infer criteria from the diff.** Criteria read off the code describe what was built, so they always pass. Write down what the request requires first, then look at the diff. Record where the criteria came from as `criteriaSource` in Step 5.
+
+Never hand-write the spec path — get it from `flo sdd` (the CLI builds paths that work on every OS). If an explicit `<issue-number | spec-slug>` argument was passed, use it directly.
 
 ## Step 2 — Map each criterion to a concrete check
 
@@ -55,7 +57,7 @@ For every acceptance criterion, pick the **cheapest evidence that actually prove
 
 **Reuse fresh evidence — do not re-run what this session already ran.** This is the key to avoiding a **double verify**. If the tests/build already ran green this session with no source edit since — which is exactly the case when `/flo` invokes `/verify` right after its Tests phase — that run **is** the evidence: cite it, don't execute it again. `/verify`'s job is the *mapping* (which criterion is proven by which existing result) and *gap-finding* (criteria no check covers), **not** re-running the suite. Only execute a check whose evidence doesn't already exist this session.
 
-**Discover the commands from the project — never assume.** When you *do* need to run something (a criterion nothing covered yet), read `package.json` scripts / `Makefile` / language toolchain and use what the repo already uses (`npm/yarn/pnpm test`, `vitest`, `jest`, `pytest`, `cargo test`, `go test`, …). Cross-platform (Rule #1): invoke the project's own scripts, don't shell out to `bash`-only constructs.
+**Discover the commands from the project — never assume.** When you *do* need to run something (a criterion nothing covered yet), read `package.json` scripts / `Makefile` / language toolchain and use what the repo already uses (`npm/yarn/pnpm test`, `vitest`, `jest`, `pytest`, `cargo test`, `go test`, …). To stay cross-platform, invoke the project's own scripts, don't shell out to `bash`-only constructs.
 
 ## Step 3 — Execute the gaps and gather evidence
 
@@ -71,17 +73,25 @@ Emit a per-criterion table. **PASS only when every criterion has affirmative evi
 | 1 | <criterion>          | <test/output/observation> | ✅ PASS / ❌ FAIL / ⚠️ UNVERIFIED |
 ```
 
-Overall verdict is PASS iff no row is FAIL or UNVERIFIED.
+Those three are the only verdicts: a partly met criterion is `FAIL`. Derive the overall verdict from the rows:
+
+| Rows | Overall |
+|------|---------|
+| Any `FAIL` | `FAIL` |
+| No `FAIL`, but any `UNVERIFIED`, or no rows at all | `UNVERIFIED` |
+| At least one row, and all `PASS` | `PASS` |
+
+**List what you did not test** — every operating system, runtime version, or environment the change must support that no evidence covers, such as macOS when you ran only on Linux. Put it in `notTested` in Step 5. It does not change the verdict, unless a criterion names that environment; then the criterion is `UNVERIFIED`.
 
 ## Step 5 — Record the outcome to memory
 
-Always store the result (feeds routing/learning and the SDD trail). Store it **twice over**: the prose summary in `value`, and the Step 4 table itself — unflattened — in `metadata`.
+Always store the result (feeds routing/learning and the SDD trail). **Store every attempt under its own key, before anything is fixed** — reusing a key overwrites the earlier FAIL, and the record then shows only passes. End the key with the current UTC time, to the second, as in `verify:login-timeout:20260803T220015`. Store it **twice over**: the prose summary in `value`, and the Step 4 table itself — unflattened — in `metadata`.
 
 ```
 mcp__moflo__memory_store {
   namespace: "verify",
-  key: "verify:<slug-or-issue>",
-  value: "<overall PASS/FAIL> — per-criterion: <criterion → evidence → verdict>; commit <sha>",
+  key: "verify:<slug-or-issue>:<UTC time, YYYYMMDDTHHMMSS>",
+  value: "<overall PASS/FAIL/UNVERIFIED> — per-criterion: <criterion → evidence → verdict>; commit <sha>",
   tags: ["verify", "sdd"],
   metadata: {
     type: "verify-record",
@@ -89,6 +99,8 @@ mcp__moflo__memory_store {
     commit: "<sha>",
     overall: "PASS" | "FAIL" | "UNVERIFIED",
     verifiedAt: "<ISO-8601>",
+    criteriaSource: "plan" | "spec" | "ticket" | "inferred",
+    notTested: ["<environment no evidence covers>"],   // [] when nothing is missing
     criteria: [
       { id: 1, statement: "<criterion>", verdict: "PASS" | "FAIL" | "UNVERIFIED",
         evidence: "<test name / observed output>", freshlyExecuted: true }
@@ -105,11 +117,11 @@ mcp__moflo__memory_store {
 
 **Never record an exit code.** Claude Code's `tool_response` for Bash carries `stdout`/`stderr` but **no exit status**, and PostToolUse does not fire at all when a command exits non-zero. `evidence` is therefore descriptive by necessity; a field named `exitCode` would be agent-narrated fiction, which is the problem this record exists to remove.
 
-`overall` MUST agree with the Step 4 rule — PASS iff no criterion is FAIL or UNVERIFIED. Record a FAIL as a FAIL; the store is the audit trail, and a verdict that only ever reads PASS is worth nothing.
+`overall` MUST follow the Step 4 table. Record a FAIL as a FAIL; the store is the audit trail, and a verdict that only ever reads PASS is worth nothing.
 
 ## Step 6 — Report
 
-One concise summary: overall verdict, the per-criterion table, and — on FAIL/UNVERIFIED — exactly which criteria are unproven and what evidence is missing. Do **not** open the PR or edit code from here; hand the verdict back to the caller.
+One concise summary: overall verdict, the per-criterion table, and — on FAIL/UNVERIFIED — exactly which criteria are unproven and what evidence is missing. Always state when the criteria were inferred, and list everything in `notTested`; the caller MUST carry both into the PR body. Do **not** open the PR or edit code from here; hand the verdict back to the caller.
 
 ## See Also
 

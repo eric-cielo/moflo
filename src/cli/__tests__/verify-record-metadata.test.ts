@@ -224,7 +224,13 @@ describe('#1328 the verify skill instructs the structured store', () => {
   });
 
   it('retains the prose value alongside the structured record', () => {
-    expect(skill).toMatch(/value:\s*["']<overall PASS\/FAIL>/);
+    expect(skill).toMatch(/value:\s*["']<overall PASS\/FAIL\/UNVERIFIED>/);
+  });
+
+  it('keeps every attempt and records where criteria came from and what was not tested', () => {
+    expect(skill).toMatch(/key:\s*"verify:<slug-or-issue>:<UTC time, YYYYMMDDTHHMMSS>/);
+    expect(skill).toMatch(/criteriaSource:/);
+    expect(skill).toMatch(/notTested:/);
   });
 
   it('forbids recording an exit code', () => {
