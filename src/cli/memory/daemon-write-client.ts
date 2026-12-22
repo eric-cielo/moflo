@@ -460,9 +460,9 @@ export async function tryDaemonSearch(opts: {
   namespace?: string;
   limit?: number;
   threshold?: number;
-}): Promise<DaemonReadResult<{ results: DaemonSearchHit[]; searchTime?: number }>> {
+}): Promise<DaemonReadResult<{ results: DaemonSearchHit[]; searchTime?: number; rowsRead?: number }>> {
   if (!(await isDaemonAvailable())) return { routed: false };
-  return postReadJson<{ results: DaemonSearchHit[]; searchTime?: number }>(
+  return postReadJson<{ results: DaemonSearchHit[]; searchTime?: number; rowsRead?: number }>(
     '/api/memory/search',
     {
       query: opts.query,
@@ -473,6 +473,7 @@ export async function tryDaemonSearch(opts: {
     (data) => ({
       results: Array.isArray(data?.results) ? (data.results as DaemonSearchHit[]) : [],
       searchTime: typeof data?.searchTime === 'number' ? data.searchTime : undefined,
+      rowsRead: typeof data?.rowsRead === 'number' ? data.rowsRead : undefined,
     }),
   );
 }

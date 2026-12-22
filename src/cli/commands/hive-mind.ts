@@ -1249,7 +1249,7 @@ export const hiveMindCommand: Command = {
     output.printList([
       'Queen-led hierarchical coordination',
       'Majority, two-thirds or unanimous voting',
-      'HNSW-accelerated pattern matching',
+      'Pattern matching by meaning and words',
       'Cross-session memory persistence',
       'Automatic load balancing',
       output.success('NEW: --claude flag to launch interactive Claude Code sessions')

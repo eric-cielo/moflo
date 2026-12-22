@@ -42,7 +42,7 @@ const benchmarkCommand: Command = {
       generateEmbedding,
       batchCosineSim,
       flashAttentionSearch,
-      getEffectiveHNSWStatus,
+      getNamespaceCounts,
       storeEntry,
       searchEntries,
     } = await import('../memory/memory-initializer.js');
@@ -121,16 +121,12 @@ const benchmarkCommand: Command = {
       });
     }
 
-    // 3. HNSW Search Benchmark
+    // 3. Memory search benchmark
     if (suite === 'all' || suite === 'search') {
-      spinner.setText('Benchmarking HNSW search...');
-      // The searches below go through `searchEntries`, which since #1058 is
-      // served by the daemon — so gate on the index that answers them, not on
-      // this process's own singleton, which a routed read never builds (#1387).
-      const hnswStatus = getEffectiveHNSWStatus();
-      const indexedVectors = hnswStatus.entryCount ?? 0;
+      spinner.setText('Benchmarking memory search...');
+      const { withEmbeddings: indexedVectors } = await getNamespaceCounts();
 
-      if (hnswStatus.available && indexedVectors > 0) {
+      if (indexedVectors > 0) {
         const searchTimes: number[] = [];
         const testQueries = [
           'error handling patterns',
@@ -142,32 +138,28 @@ const benchmarkCommand: Command = {
 
         // Warmup
         for (const q of testQueries.slice(0, 2)) {
-          await searchEntries({ query: q, limit: 10 });
+          await searchEntries({ query: q, namespace: 'all', limit: 10 });
         }
 
         // Actual measurement
         for (let i = 0; i < Math.min(iterations, 50); i++) {
           const query = testQueries[i % testQueries.length];
           const start = performance.now();
-          await searchEntries({ query, limit: 10 });
+          await searchEntries({ query, namespace: 'all', limit: 10 });
           searchTimes.push(performance.now() - start);
         }
 
         const mean = searchTimes.reduce((a, b) => a + b, 0) / searchTimes.length;
-        // Brute force baseline: ~0.5μs per vector comparison, 1000 vectors = 0.5ms
-        // HNSW is O(log n) approximate-nearest-neighbor (ANN) search
-        const baselineBruteForce = indexedVectors * 0.0005;
-        const speedup = baselineBruteForce / (mean / 1000);
         results.push({
-          operation: `HNSW Search (n=${indexedVectors})`,
+          operation: `Memory Search (n=${indexedVectors})`,
           mean: `${mean.toFixed(2)}ms`,
           p95: `${percentile(searchTimes, 95).toFixed(2)}ms`,
           p99: `${percentile(searchTimes, 99).toFixed(2)}ms`,
-          improvement: speedup > 10 ? output.success(`~${Math.round(speedup)}x`) : output.dim(`${speedup.toFixed(1)}x`),
+          improvement: mean < 100 ? output.success('Target met') : output.warning('Above 100ms'),
         });
       } else {
         results.push({
-          operation: 'HNSW Search',
+          operation: 'Memory Search',
           mean: 'N/A',
           p95: 'N/A',
           p99: 'N/A',
@@ -570,7 +562,6 @@ const optimizeCommand: Command = {
         { key: 'impact', header: 'Impact', width: 15 },
       ],
       data: [
-        { priority: output.error('P0'), area: 'Memory', recommendation: 'Enable HNSW index quantization', impact: 'Int8 quantized' },
         { priority: output.warning('P1'), area: 'CPU', recommendation: 'Enable WASM SIMD acceleration', impact: '+4x speedup' },
         { priority: output.warning('P1'), area: 'Latency', recommendation: 'Enable Flash Attention', impact: 'memory-efficient' },
         { priority: output.info('P2'), area: 'Cache', recommendation: 'Increase pattern cache size', impact: '+15% hit rate' },
@@ -613,7 +604,6 @@ const bottleneckCommand: Command = {
         { key: 'solution', header: 'Solution', width: 30 },
       ],
       data: [
-        { component: 'Vector Search', bottleneck: 'Linear scan O(n)', severity: output.error('High'), solution: 'Enable HNSW indexing' },
         { component: 'Neural Inference', bottleneck: 'Sequential attention', severity: output.warning('Medium'), solution: 'Enable Flash Attention' },
         { component: 'Memory Store', bottleneck: 'Lock contention', severity: output.info('Low'), solution: 'Use sharded storage' },
       ],
@@ -650,7 +640,7 @@ export const performanceCommand: Command = {
     output.writeln();
     output.writeln('Capabilities:');
     output.printList([
-      'HNSW Search: approximate-nearest-neighbor (ANN), scales sub-linearly as the index grows',
+      'Memory Search: by meaning and words, from an index kept in memory',
       'Flash Attention: memory-efficient attention',
       'Memory: Int8 quantized weight storage',
     ]);

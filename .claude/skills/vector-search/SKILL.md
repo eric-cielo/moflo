@@ -1,11 +1,11 @@
 ---
 name: "vector-search"
-description: "Semantic vector search with moflo — RAG over your own documents, similarity matching, context-aware retrieval via HNSW (node:sqlite-backed). Use when building retrieval layers for chat, search, or context-assembly."
+description: "Semantic vector search with moflo — RAG over your own documents, similarity matching, context-aware retrieval (node:sqlite-backed). Use when building retrieval layers for chat, search, or context-assembly."
 ---
 
 # MoFlo Vector Search (RAG)
 
-Semantic search over your own documents, backed by moflo's HNSW index in `.moflo/moflo.db` (node:sqlite, Node 22+ built-in). Small enough to ship in a devDependency; fast enough for interactive retrieval at 100k–1M vectors.
+Semantic search over your own documents, backed by `.moflo/moflo.db` (node:sqlite, Node 22+ built-in) and an index kept in memory. A search covers the newest 25,000 entries of each namespace; raise that with `MOFLO_SEARCH_CANDIDATE_CAP`.
 
 ## When to Use This vs `memory-patterns`
 
@@ -125,14 +125,14 @@ async function answer(question: string) {
 
 - **Don't store 50-page documents as single entries.** Chunk. Embeddings capture one topic at a time; big values average their meaning into mush.
 - **Don't set `threshold: 0`.** You'll get the whole table sorted by similarity — including total noise at the bottom — and waste tokens on worthless context.
-- **Don't re-embed on every query.** The embedding cost is in the ingest path; queries reuse the HNSW graph. If you find yourself re-embedding, you're doing it wrong.
+- **Don't re-embed on every query.** The embedding cost is in the ingest path; queries reuse the stored vectors. If you find yourself re-embedding, you're doing it wrong.
 - **Don't mix namespaces.** Keep each corpus in its own namespace so scores are comparable and threshold tuning actually works.
 
 ## Performance
 
-- 100k chunks, dim 1536: ~5–15ms per search on commodity hardware.
-- Cold-start: ~5s to load/build HNSW on first query in a process. Keep the process warm.
-- Tuning: see `memory-optimization` skill for M/ef/quantization knobs.
+- About 4,000 entries, dim 384: under 5 ms per search plus about 25 ms to embed a new query.
+- The first search in a process loads the embedding model and the index. Keep the process warm.
+- Building your own index with moflo's `HNSWIndex`: see the `memory-optimization` skill.
 
 ## See Also
 

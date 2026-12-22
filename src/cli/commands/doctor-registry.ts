@@ -58,6 +58,7 @@ import { checkSpellEngine, checkSandboxTier } from './doctor-checks-platform.js'
 import {
   checkEmbeddings,
   checkSemanticQuality,
+  checkMemorySearchIndex,
 } from './doctor-checks-memory.js';
 import { checkIntelligence } from './doctor-checks-intelligence.js';
 import { checkVersionFreshness } from './doctor-version.js';
@@ -124,6 +125,7 @@ export const allChecks: CheckFn[] = [
   checkDiskSpace,
   checkBuildTools,
   checkSemanticQuality,
+  checkMemorySearchIndex,
   checkIntelligence,
   checkSpellEngine,
   checkSubagentHealth,
@@ -210,6 +212,7 @@ export const componentMap: Record<string, CheckFn> = {
   'disk': checkDiskSpace,
   'typescript': checkBuildTools,
   'tests': checkTestDirs,
+  'search-index': checkMemorySearchIndex,
   'semantic': checkSemanticQuality,
   'quality': checkSemanticQuality,
   'intelligence': checkIntelligence,

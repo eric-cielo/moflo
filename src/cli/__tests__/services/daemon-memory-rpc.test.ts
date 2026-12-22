@@ -570,6 +570,7 @@ describe('daemon-memory-rpc', () => {
         { id: 'b', key: 'k2', content: 'c2', score: 0.7, namespace: 'ns' },
       ],
       searchTime: 12,
+      rowsRead: 0,
     });
     dashboard = await startDash({ memory: makeMockMemory() });
     const res = await postJson(testPort, '/api/memory/search', {
@@ -584,6 +585,7 @@ describe('daemon-memory-rpc', () => {
     expect(data.results).toHaveLength(2);
     expect(data.results[0].score).toBe(0.9);
     expect(data.searchTime).toBe(12);
+    expect(data.rowsRead).toBe(0);
     expect(mockSearchEntries).toHaveBeenCalledWith({
       query: 'hello world', namespace: 'ns', limit: 5, threshold: 0.5,
     });

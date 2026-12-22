@@ -211,3 +211,44 @@ export async function checkSemanticQuality(): Promise<HealthCheck> {
     };
   }
 }
+
+/**
+ * Prove that a search uses the in-memory index. The same search runs again, through
+ * the daemon when there is one, and must not read the store again. It gets three tries,
+ * because the indexer may be writing entries at the same time.
+ *
+ * Results are correct either way, so nothing else notices when the index is bypassed.
+ */
+export async function checkMemorySearchIndex(): Promise<HealthCheck> {
+  const name = 'Memory Search Index';
+  try {
+    const { searchEntries, getNamespaceCounts } = await import('../memory/memory-initializer.js');
+    const { total } = await getNamespaceCounts();
+    if (!total) return { name, status: 'pass', message: 'Nothing to search yet' };
+
+    // Threshold 1 returns nothing, so the check does not count as someone using an entry.
+    const search = () => searchEntries({ query: 'memory search index check', namespace: 'all', limit: 1, threshold: 1 });
+    const first = await search();
+    let second = await search();
+    // A few rows are normal: something else may have been stored in between.
+    const allowed = Math.max(50, total / 10);
+    for (let retry = 0; retry < 2 && (second.rowsRead ?? 0) > allowed; retry++) second = await search();
+    if (!first.success || !second.success) {
+      return { name, status: 'warn', message: `Search failed: ${second.error ?? first.error ?? 'unknown error'}` };
+    }
+    if (second.rowsRead === undefined) {
+      return {
+        name,
+        status: 'warn',
+        message: 'Searches read the whole store each time (the daemon is from an older version)',
+        fix: 'npx moflo daemon stop && npx moflo daemon start',
+      };
+    }
+    if (second.rowsRead > allowed) {
+      return { name, status: 'fail', message: `A repeated search read ${second.rowsRead} of ${total} entries again, so the index is not used` };
+    }
+    return { name, status: 'pass', message: `${total} entries, repeated search took ${second.searchTime}ms and read ${second.rowsRead}` };
+  } catch (e) {
+    return { name, status: 'warn', message: `Check failed: ${errorDetail(e, { firstLineOnly: true })}` };
+  }
+}

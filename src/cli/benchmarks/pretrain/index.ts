@@ -270,7 +270,7 @@ export async function benchmarkMemoryRetrieval(config: BenchmarkConfig): Promise
   let queryIdx = 0;
 
   return runBenchmark(
-    'Memory Retrieval (HNSW Search)',
+    'Memory Retrieval',
     async () => {
       await searchEntries({
         query: testQueries[queryIdx % testQueries.length],

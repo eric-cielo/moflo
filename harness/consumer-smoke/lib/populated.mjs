@@ -1038,6 +1038,20 @@ emit(out);
   }
 }
 
+/** A store with entries, in an installed package: a repeated search must not reread them. */
+function recordSearchIndexCheck(stdout) {
+  const step = 'populated:search-uses-index';
+  let check;
+  try {
+    check = JSON.parse(stdout.slice(stdout.indexOf('{'))).results.find((r) => r.name === 'Memory Search Index');
+  } catch (err) {
+    record(step, 'fail', `healer output is not JSON: ${err.message}`);
+    return;
+  }
+  const measured = check?.status === 'pass' && check.message.includes('repeated search');
+  record(step, measured ? 'pass' : 'fail', check?.message ?? 'the healer did not run the check');
+}
+
 export async function runPopulatedConsumerProfile(consumerDir) {
   inspectInstalledEphemeralNamespaces(consumerDir);
 
@@ -1058,6 +1072,7 @@ export async function runPopulatedConsumerProfile(consumerDir) {
   section('Populated: doctor flush');
   const doctorResult = flo(consumerDir, ['doctor', '--json'], { timeout: 60_000 });
   recordExit('populated:doctor', doctorResult, { okCodes: [0, 1] });
+  recordSearchIndexCheck(doctorResult.stdout);
 
   // #1017: run the launcher a SECOND time before inspecting post-state. The
   // first launcher purges seed ephemerals, then doctor's hive-mind probe

@@ -20,7 +20,7 @@ import { auditLearningsCommand } from './memory-audit-learnings.js';
 
 // Memory backends
 const BACKENDS = [
-  { value: 'agentdb', label: 'AgentDB', hint: 'Vector database with HNSW approximate-nearest-neighbor (ANN) indexing' },
+  { value: 'agentdb', label: 'AgentDB', hint: 'Searches by meaning and words' },
   { value: 'sqlite', label: 'SQLite', hint: 'Lightweight local storage' },
   { value: 'hybrid', label: 'Hybrid', hint: 'SQLite + AgentDB (recommended)' },
   { value: 'memory', label: 'In-Memory', hint: 'Fast but non-persistent' }
@@ -286,7 +286,7 @@ const searchCommand: Command = {
     },
     {
       name: 'build-hnsw',
-      description: 'Build/rebuild HNSW index before searching (enables approximate-nearest-neighbor search)',
+      description: 'Rebuild the saved HNSW index first. Search does not need it',
       type: 'boolean',
       default: false
     }
@@ -294,7 +294,7 @@ const searchCommand: Command = {
   examples: [
     { command: 'flo memory search -q "authentication patterns"', description: 'Semantic search' },
     { command: 'flo memory search -q "JWT" -t keyword', description: 'Keyword search' },
-    { command: 'flo memory search -q "test" --build-hnsw', description: 'Build HNSW index and search' }
+    { command: 'flo memory search -q "test" --build-hnsw', description: 'Rebuild the saved HNSW index, then search' }
   ],
   action: async (ctx: CommandContext): Promise<CommandResult> => {
     const query = ctx.flags.query as string || ctx.args[0];
@@ -330,7 +330,7 @@ const searchCommand: Command = {
         output.writeln();
       } catch (error) {
         output.printWarning(`HNSW build failed: ${error instanceof Error ? error.message : 'Unknown error'}`);
-        output.writeln(output.dim('  Falling back to brute-force search'));
+        output.writeln(output.dim('  The search below does not need it'));
         output.writeln();
       }
     }
@@ -341,6 +341,7 @@ const searchCommand: Command = {
     // Use direct memory-backend search with vector similarity
     try {
       const { searchEntries } = await import('../memory/memory-initializer.js');
+      const { preview } = await import('../memory/search-index.js');
 
       const searchResult = await searchEntries({
         query,
@@ -358,7 +359,7 @@ const searchCommand: Command = {
         key: r.key,
         score: r.score,
         namespace: r.namespace,
-        preview: r.content
+        preview: preview(r.content.replace(/\s+/g, ' '), 60)
       }));
 
       if (ctx.flags.format === 'json') {
@@ -662,7 +663,7 @@ const statsCommand: Command = {
       });
 
       output.writeln();
-      output.printInfo('V3 Performance: HNSW approximate-nearest-neighbor (ANN) search');
+      output.printInfo('Searches are answered from an index kept in memory');
 
       return { success: true, data: stats };
     } catch (error) {

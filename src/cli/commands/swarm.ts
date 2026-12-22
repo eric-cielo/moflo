@@ -342,7 +342,7 @@ const initCommand: Command = {
 
       if (v3Mode) {
         output.writeln(output.dim('  Enabling Flash Attention (memory-efficient attention)...'));
-        output.writeln(output.dim('  Configuring AgentDB integration (HNSW ANN search)...'));
+        output.writeln(output.dim('  Configuring memory search...'));
         output.writeln(output.dim('  Initializing SONA learning system...'));
       }
 

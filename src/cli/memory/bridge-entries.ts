@@ -8,11 +8,12 @@
  * @module v3/cli/bridge-entries
  */
 
-import { cosineSim, execRows, generateId, logBridgeError, persistBridgeDb, refreshVectorStatsCache, searchCandidateCap, withDb } from './bridge-core.js';
+import { execRows, generateId, getDbPath, logBridgeError, persistBridgeDb, refreshVectorStatsCache, withDb } from './bridge-core.js';
 import { embeddingResponseFrom, getBridgeEmbedder, resolveBridgeEmbedding } from './bridge-embedder.js';
 import { errorDetail } from '../shared/utils/error-detail.js';
 import { archiveDurableRow, isDurableNamespace } from '../services/durable-store-io.js';
 import type { SqlJsLikeDatabase } from './daemon-backend.js';
+import { type MemorySearchIndex, preview, searchIndexFor } from './search-index.js';
 
 /**
  * Run `persistBridgeDb` and convert any throw into a `persist failed:`
@@ -235,54 +236,6 @@ export function serialiseMetadata(metadata: Record<string, unknown> | string | u
   if (typeof metadata === 'string') return metadata;
   try { return JSON.stringify(metadata); }
   catch { return '{}'; }
-}
-
-function bm25Score(
-  queryTerms: string[],
-  docContent: string,
-  avgDocLength: number,
-  docCount: number,
-  termDocFreqs: Map<string, number>,
-): number {
-  const k1 = 1.2;
-  const b = 0.75;
-  const docWords = docContent.toLowerCase().split(/\s+/);
-  const docLength = docWords.length;
-
-  let score = 0;
-  for (const term of queryTerms) {
-    const tf = docWords.filter(w => w === term || w.includes(term)).length;
-    if (tf === 0) continue;
-
-    const df = termDocFreqs.get(term) || 1;
-    const idf = Math.log((docCount - df + 0.5) / (df + 0.5) + 1);
-    const tfNorm = (tf * (k1 + 1)) / (tf + k1 * (1 - b + b * (docLength / Math.max(1, avgDocLength))));
-    score += idf * tfNorm;
-  }
-
-  return score;
-}
-
-function computeTermDocFreqs(
-  queryTerms: string[],
-  rows: Array<{ content?: unknown }>,
-): { termDocFreqs: Map<string, number>; avgDocLength: number } {
-  const termDocFreqs = new Map<string, number>();
-  let totalLength = 0;
-
-  for (const row of rows) {
-    const content = String(row.content || '').toLowerCase();
-    const words = content.split(/\s+/);
-    totalLength += words.length;
-
-    for (const term of queryTerms) {
-      if (content.includes(term)) {
-        termDocFreqs.set(term, (termDocFreqs.get(term) || 0) + 1);
-      }
-    }
-  }
-
-  return { termDocFreqs, avgDocLength: rows.length > 0 ? totalLength / rows.length : 1 };
 }
 
 async function cacheGet(registry: any, cacheKey: string): Promise<any | null> {
@@ -747,9 +700,26 @@ export async function bridgeStoreEntries(items: Array<{
   });
 }
 
-/**
- * Search entries with hybrid BM25 + cosine scoring.
- */
+/** Recent query embeddings, so one question asked of several namespaces is embedded once. */
+const recentQueries = new WeakMap<object, Map<string, Promise<Float32Array>>>();
+const RECENT_QUERIES = 32;
+
+function embedQuery(query: string): Promise<Float32Array> {
+  const embedder = getBridgeEmbedder();
+  let recent = recentQueries.get(embedder);
+  if (!recent) recentQueries.set(embedder, (recent = new Map()));
+  let embedding = recent.get(query);
+  if (!embedding) {
+    embedding = embedder.embed(query);
+    recent.set(query, embedding);
+    // A failure must not be remembered.
+    embedding.catch(() => recent.delete(query));
+    if (recent.size > RECENT_QUERIES) recent.delete(recent.keys().next().value!);
+  }
+  return embedding;
+}
+
+/** Search by meaning and by words; see search-index.ts for how the two combine. */
 export async function bridgeSearchEntries(options: {
   query: string;
   namespace?: string;
@@ -769,135 +739,64 @@ export async function bridgeSearchEntries(options: {
   }[];
   searchTime: number;
   searchMethod?: string;
+  /** Entries read from the database for this search; 0 when nothing changed since the last one. */
+  rowsRead?: number;
   error?: string;
 } | null> {
   return withDb(options.dbPath, async (ctx) => {
     const { query: queryStr, namespace = 'default', limit = 10, threshold = 0.3 } = options;
     const startTime = Date.now();
 
-    const nsFilter = namespace !== 'all' ? `AND namespace = ?` : '';
-
-    let rows: Record<string, unknown>[];
+    let index: MemorySearchIndex;
+    let rowsRead: number;
     try {
-      // #1201 — ORDER BY created_at DESC before the cap. A bare `LIMIT 1000`
-      // (no ORDER BY) truncated the candidate pool by rowid, so on a populated
-      // DB the first 1000 rows were all bulk-indexed code-map and a
-      // no-namespace search never scored learnings/patterns/etc. Recency
-      // ordering keeps recent curated entries in the pool when truncation hits.
-      const sql = `
-        SELECT id, key, namespace, content, metadata, embedding
-        FROM memory_entries
-        WHERE status = 'active' ${nsFilter}
-        ORDER BY created_at DESC
-        LIMIT ${searchCandidateCap()}
-      `;
-      rows = namespace !== 'all' ? execRows(ctx.db, sql, [namespace]) : execRows(ctx.db, sql);
+      index = searchIndexFor(ctx.db, getDbPath(options.dbPath));
+      rowsRead = index.refresh(ctx.db, namespace);
     } catch {
       return null;
     }
 
-    // Skip the embed call when there's nothing to score against — fastembed
-    // is the dominant cost in this function (~50–200ms cold).
-    if (rows.length === 0) {
-      return { success: true, results: [], searchTime: Date.now() - startTime };
-    }
-
-    // ctx.mofloDb only carries { database, close } — `embedder` was always
-    // undefined here, silently dropping search to BM25-only and missing
-    // semantically-related rows (#837). Use the bridge embedder directly so
-    // the read path mirrors the write path. Same fix #648 applied to
-    // bridgeGenerateEmbedding.
-    let queryEmbedding: number[] | null = null;
-    try {
-      const embedder = getBridgeEmbedder();
-      const emb = await embedder.embed(queryStr);
-      queryEmbedding = Array.from(emb);
-    } catch {
-      // Fall back to keyword search
-    }
-
-    const queryTerms = queryStr.toLowerCase().split(/\s+/).filter(t => t.length > 1);
-    const { termDocFreqs, avgDocLength } = computeTermDocFreqs(queryTerms, rows);
-    const docCount = rows.length;
-
-    const results: { id: string; key: string; content: string; score: number; namespace: string; provenance?: string; metadata?: string }[] = [];
-
-    // #1464 — usage recording needs the FULL row id; the emitted `id` above is
-    // truncated to 12 chars for the envelope and would match no row. Keyed by
-    // the result object rather than by index because `results` is sorted and
-    // sliced before the returned set is known. Never spread into the response.
-    //
-    // Null for a namespace-scoped search of a structural namespace: nothing it
-    // returns can be durable, so it skips the bookkeeping outright rather than
-    // testing every row against a set that will never match.
-    const durableIdByResult: Map<object, string> | null =
-      namespace === 'all' || isDurableNamespace(namespace) ? new Map() : null;
-
-    for (const row of rows) {
-      let semanticScore = 0;
-      let bm25ScoreVal = 0;
-      const rowContent = String(row.content || '');
-
-      if (queryEmbedding && row.embedding) {
-        try {
-          const embedding = JSON.parse(String(row.embedding)) as number[];
-          semanticScore = cosineSim(queryEmbedding, embedding);
-        } catch {
-          // Invalid embedding
-        }
-      }
-
-      if (queryTerms.length > 0 && rowContent) {
-        bm25ScoreVal = bm25Score(queryTerms, rowContent, avgDocLength, docCount, termDocFreqs);
-        bm25ScoreVal = Math.min(bm25ScoreVal / 10, 1.0);
-      }
-
-      const usedSemantic = queryEmbedding != null;
-      const score = usedSemantic ? 0.7 * semanticScore + 0.3 * bm25ScoreVal : bm25ScoreVal;
-
-      if (score >= threshold) {
-        const provenance = usedSemantic
-          ? `semantic:${semanticScore.toFixed(3)}+bm25:${bm25ScoreVal.toFixed(3)}`
-          : `bm25:${bm25ScoreVal.toFixed(3)}`;
-
-        const metadataStr = row.metadata != null ? String(row.metadata) : undefined;
-
-        const hit = {
-          id: String(row.id).substring(0, 12),
-          // The substring is a fallback id-prefix when key is missing —
-          // applying it to the full expression truncates valid keys (#845).
-          key: row.key ? String(row.key) : String(row.id).substring(0, 15),
-          content: rowContent.substring(0, 60) + (rowContent.length > 60 ? '...' : ''),
-          score,
-          namespace: String(row.namespace || 'default'),
-          provenance,
-          metadata: metadataStr,
-        };
-        results.push(hit);
-        // Per row, not per search: an `all`-namespace search returns mostly
-        // structural hits, and storing an id only to discard it at flush time
-        // is work every prompt in every consumer project would pay.
-        if (durableIdByResult && isDurableNamespace(hit.namespace)) {
-          durableIdByResult.set(hit, String(row.id));
-        }
+    let queryEmbedding: Float32Array | null = null;
+    // Embedding the query is the slowest part, so skip it with nothing to compare.
+    if (index.count(namespace) > 0) {
+      try {
+        queryEmbedding = await embedQuery(queryStr);
+      } catch {
+        // Fall back to keyword search
       }
     }
 
-    results.sort((a, b) => b.score - a.score);
-
-    const returned = results.slice(0, limit);
+    const hits = index.search(queryStr, queryEmbedding, { namespace, limit, threshold });
+    const rowById = new Map<string, Record<string, unknown>>();
+    if (hits.length > 0) {
+      const sql = `SELECT id, content, metadata FROM memory_entries WHERE id IN (${hits.map(() => '?').join(',')})`;
+      for (const row of execRows(ctx.db, sql, hits.map((h) => h.id))) rowById.set(String(row.id), row);
+    }
+    const returned = hits.flatMap((hit) => {
+      const row = rowById.get(hit.id);
+      if (!row) return []; // deleted since the index was refreshed
+      return [{
+        id: hit.id.substring(0, 12),
+        key: hit.key,
+        content: preview(String(row.content ?? '')),
+        score: hit.score,
+        namespace: hit.namespace,
+        provenance: queryEmbedding
+          ? `semantic:${hit.semantic.toFixed(3)}+bm25:${hit.keyword.toFixed(3)}`
+          : `bm25:${hit.keyword.toFixed(3)}`,
+        metadata: row.metadata != null ? String(row.metadata) : undefined,
+      }];
+    });
 
     // #1464 — record usage for the durable rows this search actually returned.
     // Placed after the slice so an over-fetched candidate the caller never sees
     // does not count as a read. Called even when this search returned none, so
     // a set left pending by an earlier search still gets its flush.
-    if (durableIdByResult) {
-      const durableIds: string[] = [];
-      for (const r of returned) {
-        const id = durableIdByResult.get(r);
-        if (id) durableIds.push(id);
-      }
-      recordSearchAccess(ctx.db, durableIds, Date.now());
+    // Skipped for a search of a structural namespace, which returns nothing durable.
+    if (namespace === 'all' || isDurableNamespace(namespace)) {
+      // The full ids: `returned` carries shortened ones, which match no row.
+      const durableIds = hits.filter((h) => isDurableNamespace(h.namespace)).map((h) => h.id);
+      index.ignoringOwnWrite(ctx.db, () => recordSearchAccess(ctx.db, durableIds, Date.now()));
     }
 
     return {
@@ -905,6 +804,7 @@ export async function bridgeSearchEntries(options: {
       results: returned,
       searchTime: Date.now() - startTime,
       searchMethod: queryEmbedding ? 'hybrid-bm25-semantic' : 'bm25-only',
+      rowsRead,
     };
   });
 }

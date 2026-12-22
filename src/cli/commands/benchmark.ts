@@ -271,7 +271,7 @@ const neuralCommand: Command = {
 
 const memoryCommand: Command = {
   name: 'memory',
-  description: 'Benchmark memory operations (HNSW search, store, retrieve)',
+  description: 'Benchmark memory operations (search, store, retrieve)',
   options: [
     { name: 'iterations', short: 'i', type: 'number', description: 'Benchmark iterations', default: 100 },
     { name: 'output', short: 'o', type: 'string', description: 'Output format: text, json', default: 'text' },
@@ -355,7 +355,7 @@ const memoryCommand: Command = {
       }
       const searchMean = searchTimes.reduce((a, b) => a + b, 0) / searchTimes.length;
       results.push({
-        name: 'Memory Search (HNSW)',
+        name: 'Memory Search',
         mean: searchMean,
         p95: percentile([...searchTimes].sort((a, b) => a - b), 95),
         target: 10.0,
@@ -496,7 +496,7 @@ export const benchmarkCommand: Command = {
     output.writeln('Available subcommands:');
     output.writeln(`  ${output.highlight('pretrain')}  - Benchmark self-learning pre-training (SONA, EWC++, MoE)`);
     output.writeln(`  ${output.highlight('neural')}    - Benchmark neural operations (embeddings, WASM)`);
-    output.writeln(`  ${output.highlight('memory')}    - Benchmark memory operations (HNSW, store, search)`);
+    output.writeln(`  ${output.highlight('memory')}    - Benchmark memory operations (store, search)`);
     output.writeln(`  ${output.highlight('all')}       - Run all benchmark suites`);
     output.writeln();
     output.writeln('Examples:');

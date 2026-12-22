@@ -556,6 +556,7 @@ describe('daemon-write-client', () => {
           { id: 'a', key: 'k1', content: 'c1', score: 0.9, namespace: 'ns' },
         ],
         searchTime: 15,
+        rowsRead: 0,
       }));
     });
 
@@ -564,6 +565,7 @@ describe('daemon-write-client', () => {
     expect(r.data?.results).toHaveLength(1);
     expect(r.data?.results[0].score).toBe(0.9);
     expect(r.data?.searchTime).toBe(15);
+    expect(r.data?.rowsRead).toBe(0);
   });
 
   it('tryDaemonSearch returns routed:true with empty results array', async () => {
@@ -578,6 +580,8 @@ describe('daemon-write-client', () => {
     const r = await tryDaemonSearch({ query: 'nope' });
     expect(r.routed).toBe(true);
     expect(r.data?.results).toEqual([]);
+    // An older daemon does not say how much it read; the healer needs to tell that apart from 0.
+    expect(r.data?.rowsRead).toBeUndefined();
   });
 
   it('tryDaemonSearch returns routed:false when daemon is down', async () => {
