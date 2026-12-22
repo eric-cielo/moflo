@@ -213,6 +213,6 @@ describe('build-retired-files.mjs (#1133)', () => {
           `  ${offenders.join('\n  ')}\n` +
           `Run \`flo retire --rebuild-hashes\` to drop them.`,
       ).toEqual([]);
-    });
+    }, 60_000); // starts a git process per deletion commit, so 5s is too tight on a busy machine
   });
 });
