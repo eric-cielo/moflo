@@ -508,7 +508,7 @@ const REQUIRED_GATE_CASES = [
 // Import + re-export from the self-contained hook-wiring module (single source of truth).
 // hook-wiring.ts has zero moflo imports so it can be dynamically imported by
 // session-start-launcher.mjs in consumer projects without transitive failures.
-import { REQUIRED_HOOK_WIRING } from '../services/hook-wiring.js';
+import { REQUIRED_HOOK_WIRING, findStaleHookContract } from '../services/hook-wiring.js';
 export { REQUIRED_HOOK_WIRING };
 
 /**
@@ -551,6 +551,7 @@ export async function checkGateHealth(): Promise<HealthCheck> {
   const projectDir = findConsumerProjectDir();
   const issues: string[] = [];
   const warnings: string[] = [];
+  let staleHookContract = false;
 
   // 1. Check gate.cjs exists and has all required cases. If neither
   // gate.cjs nor settings.json exist, the project is uninitialised — that
@@ -627,6 +628,11 @@ export async function checkGateHealth(): Promise<HealthCheck> {
       if (missingHooks.length > 0) {
         issues.push(`settings.json missing hook wiring: ${missingHooks.map(h => h.pattern).join(', ')}`);
       }
+      const stale = findStaleHookContract(JSON.parse(settingsContent) as Record<string, unknown>);
+      if (stale.length > 0) {
+        staleHookContract = true;
+        warnings.push(`settings.json: ${stale.join('; ')} (also fixed automatically at next session start)`);
+      }
     } catch (e) {
       warnings.push(`Cannot parse .claude/settings.json: ${errorDetail(e)}`);
     }
@@ -665,6 +671,8 @@ export async function checkGateHealth(): Promise<HealthCheck> {
       name: 'Gate Health',
       status: 'warn',
       message: warnings.join('; '),
+      // Without `fix`, `healer --fix` skips the check. Set only for what it can repair.
+      ...(staleHookContract ? { fix: 'npx moflo healer --fix' } : {}),
     };
   }
 

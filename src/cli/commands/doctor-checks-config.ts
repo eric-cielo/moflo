@@ -498,7 +498,7 @@ const NESTED_BFS_MAX_FOUND = 50;
 /**
  * Depth bound for the nested-`.moflo/` walk.
  *
- * #1315 raised this from 5 to 8. The waxstak report found a stray seven levels
+ * #1315 raised this from 5 to 8. The consumer report found a stray seven levels
  * deep (`back-office/ui/src/layout/Dashboard/Header/HeaderContent/.moflo`) —
  * inside a React component folder, because ANY cwd could mint one. At depth 5
  * the healer silently walked past it and reported a clean tree. The walk skips

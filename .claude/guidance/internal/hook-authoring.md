@@ -138,14 +138,16 @@ See `internal/consumer-project-paths.md` for the cross-cutting rule on path reso
 
 ## 7. Performance Budget
 
-**Hook timeouts in `settings.json` are tight by design.** `PreToolUse` hooks have 2–3 seconds; exceeding this blocks the user's tool call.
+**Write hook timeouts in SECONDS — that is the unit Claude Code reads.** moflo wrote milliseconds until this was corrected (`3000` meant 50 minutes), so take the values from `HOOK_TIMEOUT_SECONDS` in `src/cli/services/hook-wiring.ts` and never inline a number. A timeout is a backstop for a hung hook, not a performance target: a gate killed by its timeout fails OPEN, and a killed recorder leaves its gate shut.
 
-| Hook | Typical timeout | Implication |
+**`Stop` fires after every reply; `SessionEnd` fires once.** Put teardown on `SessionEnd`.
+
+| Hook | Timeout | Implication |
 |------|-----------------|-------------|
-| Pre-Bash dangerous-command check | 2000ms | Synchronous — keep cheap; lookups must be O(1) |
-| Pre-Read/Glob/Grep memory-first | 3000ms | One memory_search check is fine; no DB mutation |
-| Post-Edit (formatter, indexer) | 5000ms | Run async work in background — don't block the hook |
-| SessionStart launcher | 3000ms | Defer heavy work to spawned daemon; the hook should return fast |
+| Pre-Bash dangerous-command check | 10s | Synchronous — keep cheap; lookups must be O(1) |
+| Pre-Read/Glob/Grep memory-first | 10s | One memory_search check is fine; no DB mutation |
+| Post-Edit (formatter, indexer) | 10s | Run async work in background — don't block the hook |
+| SessionStart launcher | 300s | Upgrade sessions migrate and re-embed inline; every other session must still return fast |
 
 **Move slow work into the daemon.** Indexing, embedding generation, network calls — anything that can take >1 s — belongs in `node_modules/moflo`'s daemon, not in a synchronous hook handler. The session-start launcher uses this pattern: it forks the daemon and returns within a few hundred ms.
 

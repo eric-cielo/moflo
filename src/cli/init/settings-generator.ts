@@ -5,6 +5,7 @@
 
 import type { InitOptions, HooksConfig, PlatformInfo } from './types.js';
 import { detectPlatform } from './types.js';
+import { HOOK_TIMEOUT_SECONDS } from '../services/hook-wiring.js';
 
 /**
  * Generate the complete settings.json content
@@ -265,17 +266,17 @@ function generateHooksConfig(config: HooksConfig): object {
         hooks: [
           // #1297 — SDD implement gate: block source edits until spec+plan are
           // reviewed, when the run is armed for SDD. No-op for non-SDD runs.
-          { type: 'command', command: gateHookCmd('check-before-implement'), timeout: 3000 },
-          { type: 'command', command: hookHandlerCmd('post-edit'), timeout: 5000 },
+          { type: 'command', command: gateHookCmd('check-before-implement'), timeout: HOOK_TIMEOUT_SECONDS.default },
+          { type: 'command', command: hookHandlerCmd('post-edit'), timeout: HOOK_TIMEOUT_SECONDS.default },
         ],
       },
       {
         matcher: '^(Glob|Grep)$',
-        hooks: [{ type: 'command', command: gateHookCmd('check-before-scan'), timeout: 3000 }],
+        hooks: [{ type: 'command', command: gateHookCmd('check-before-scan'), timeout: HOOK_TIMEOUT_SECONDS.default }],
       },
       {
         matcher: '^Read$',
-        hooks: [{ type: 'command', command: gateHookCmd('check-before-read'), timeout: 3000 }],
+        hooks: [{ type: 'command', command: gateHookCmd('check-before-read'), timeout: HOOK_TIMEOUT_SECONDS.default }],
       },
       {
         // #1171 — widened from `^Bash$` to also cover the dedicated `PowerShell`
@@ -283,16 +284,16 @@ function generateHooksConfig(config: HooksConfig): object {
         // route around every Bash-anchored gate (dangerous-command, pr, memory).
         matcher: '^(Bash|PowerShell)$',
         hooks: [
-          { type: 'command', command: gateHookCmd('check-dangerous-command'), timeout: 2000 },
-          { type: 'command', command: gateHookCmd('check-before-pr'), timeout: 2000 },
+          { type: 'command', command: gateHookCmd('check-dangerous-command'), timeout: HOOK_TIMEOUT_SECONDS.default },
+          { type: 'command', command: gateHookCmd('check-before-pr'), timeout: HOOK_TIMEOUT_SECONDS.default },
           // Story #1274 (Epic #1269) + #1294 — verify-before-done. On by default
           // (#1294); disable with `gates: verify_before_done: false`. Gates
           // `gh pr create` like check-before-pr, so both live on this Bash/PowerShell block.
-          { type: 'command', command: gateHookCmd('check-before-done'), timeout: 2000 },
+          { type: 'command', command: gateHookCmd('check-before-done'), timeout: HOOK_TIMEOUT_SECONDS.default },
           // #1132 — moved from PostToolUse so process.exit(2) actually blocks
           // read-like shell commands that bypass the Read/Glob/Grep gates.
           // Name kept for backwards compat; covers PowerShell readers too.
-          { type: 'command', command: gateHookCmd('check-bash-memory'), timeout: 2000 },
+          { type: 'command', command: gateHookCmd('check-bash-memory'), timeout: HOOK_TIMEOUT_SECONDS.default },
         ],
       },
       // #931 — TaskCreate REMINDER + namespace hint moved here from
@@ -305,7 +306,7 @@ function generateHooksConfig(config: HooksConfig): object {
       // still get the hint on their first check.
       {
         matcher: '^Agent$',
-        hooks: [{ type: 'command', command: gateHookCmd('check-before-agent'), timeout: 2000 }],
+        hooks: [{ type: 'command', command: gateHookCmd('check-before-agent'), timeout: HOOK_TIMEOUT_SECONDS.default }],
       },
     ];
   }
@@ -316,19 +317,19 @@ function generateHooksConfig(config: HooksConfig): object {
       {
         matcher: '^(Write|Edit|MultiEdit)$',
         hooks: [
-          { type: 'command', command: hookHandlerCmd('post-edit'), timeout: 5000 },
-          { type: 'command', command: gateHookCmd('reset-edit-gates'), timeout: 2000 },
+          { type: 'command', command: hookHandlerCmd('post-edit'), timeout: HOOK_TIMEOUT_SECONDS.default },
+          { type: 'command', command: gateHookCmd('reset-edit-gates'), timeout: HOOK_TIMEOUT_SECONDS.default },
         ],
       },
       {
         matcher: '^Agent$',
-        hooks: [{ type: 'command', command: hookHandlerCmd('post-task'), timeout: 5000 }],
+        hooks: [{ type: 'command', command: hookHandlerCmd('post-task'), timeout: HOOK_TIMEOUT_SECONDS.default }],
       },
       {
         // TaskCreate PostToolUse only fires in some Claude Code versions.
         // The prompt-reminder handles the common case.
         matcher: '^TaskCreate$',
-        hooks: [{ type: 'command', command: gateCmd('record-task-created'), timeout: 2000 }],
+        hooks: [{ type: 'command', command: gateCmd('record-task-created'), timeout: HOOK_TIMEOUT_SECONDS.default }],
       },
       {
         // #1171 — widened to cover the `PowerShell` tool so PS-invoked
@@ -336,7 +337,7 @@ function generateHooksConfig(config: HooksConfig): object {
         matcher: '^(Bash|PowerShell)$',
         hooks: [
           // #1132 — check-bash-memory moved to PreToolUse (above).
-          { type: 'command', command: gateHookCmd('record-test-run'), timeout: 2000 },
+          { type: 'command', command: gateHookCmd('record-test-run'), timeout: HOOK_TIMEOUT_SECONDS.default },
           // #1338 follow-up — CLI half of the #952 swarm/hive init recorders.
           // PostToolUse deliberately: it does not fire on a non-zero exit
           // (#1322), so only an init that actually succeeded credits the gate.
@@ -347,15 +348,15 @@ function generateHooksConfig(config: HooksConfig): object {
           // AND make `flo swarm init` emit record-test-run's "no-op" crumb, so
           // the separate, honestly-named hook wins. The handler early-rejects
           // on two regexes, so the added work per Bash call is negligible.
-          { type: 'command', command: gateHookCmd('record-bash-swarm-init'), timeout: 2000 },
+          { type: 'command', command: gateHookCmd('record-bash-swarm-init'), timeout: HOOK_TIMEOUT_SECONDS.default },
         ],
       },
       {
         matcher: '^Skill$',
         hooks: [
-          { type: 'command', command: gateHookCmd('record-skill-run'), timeout: 2000 },
+          { type: 'command', command: gateHookCmd('record-skill-run'), timeout: HOOK_TIMEOUT_SECONDS.default },
           // Story #1274 — credit the native /verify skill run for the verify-before-done gate.
-          { type: 'command', command: gateHookCmd('record-verify-run'), timeout: 2000 },
+          { type: 'command', command: gateHookCmd('record-verify-run'), timeout: HOOK_TIMEOUT_SECONDS.default },
         ],
       },
       {
@@ -369,7 +370,7 @@ function generateHooksConfig(config: HooksConfig): object {
         // per-actor gating. Without it, the legacy boolean is set but the per-actor map
         // stays empty, and the gate blocks every Read forever within the turn (#879).
         matcher: '^mcp__moflo__memory_(search|retrieve|list|stats|store)$',
-        hooks: [{ type: 'command', command: gateHookCmd('record-memory-searched'), timeout: 3000 }],
+        hooks: [{ type: 'command', command: gateHookCmd('record-memory-searched'), timeout: HOOK_TIMEOUT_SECONDS.default }],
       },
       // #1331 — no `^TaskUpdate$` block. `check-task-transition` is a no-op
       // (see the case in gate.cjs), so wiring it spawned gate-hook.mjs + gate.cjs
@@ -380,13 +381,13 @@ function generateHooksConfig(config: HooksConfig): object {
       {
         matcher: '^mcp__moflo__memory_store$',
         hooks: [
-          { type: 'command', command: gateCmd('record-learnings-stored'), timeout: 2000 },
+          { type: 'command', command: gateCmd('record-learnings-stored'), timeout: HOOK_TIMEOUT_SECONDS.default },
           // #1332 — capture /verify's structured verdict so check-before-done
           // can gate on the outcome rather than on attendance. Must route via
           // gateHookCmd, not gateCmd: the TOOL_INPUT_* env vars this reads are
           // built by gate-hook.mjs from the hook's stdin payload, so a direct
           // gate.cjs invocation would see no key and no metadata.
-          { type: 'command', command: gateHookCmd('record-verify-outcome'), timeout: 2000 },
+          { type: 'command', command: gateHookCmd('record-verify-outcome'), timeout: HOOK_TIMEOUT_SECONDS.default },
         ],
       },
       {
@@ -394,12 +395,12 @@ function generateHooksConfig(config: HooksConfig): object {
         // spawns until mcp__moflo__swarm_init runs. Record the call here so
         // the hard block in check-before-agent passes for legitimate /fl runs.
         matcher: '^mcp__moflo__swarm_init$',
-        hooks: [{ type: 'command', command: gateCmd('record-swarm-init'), timeout: 2000 }],
+        hooks: [{ type: 'command', command: gateCmd('record-swarm-init'), timeout: HOOK_TIMEOUT_SECONDS.default }],
       },
       {
         // #952 — symmetric record for /fl -h/--hive runs.
         matcher: '^mcp__moflo__hive-mind_init$',
-        hooks: [{ type: 'command', command: gateCmd('record-hive-init'), timeout: 2000 }],
+        hooks: [{ type: 'command', command: gateCmd('record-hive-init'), timeout: HOOK_TIMEOUT_SECONDS.default }],
       },
     ];
   }
@@ -417,19 +418,19 @@ function generateHooksConfig(config: HooksConfig): object {
     hooks.UserPromptSubmit = [
       {
         hooks: [
-          { type: 'command', command: promptHookCmd(), timeout: 3000 },
+          { type: 'command', command: promptHookCmd(), timeout: HOOK_TIMEOUT_SECONDS.default },
         ],
       },
       {
         hooks: [
-          { type: 'command', command: gateHookCmd('prompt-state-reset'), timeout: 3000 },
+          { type: 'command', command: gateHookCmd('prompt-state-reset'), timeout: HOOK_TIMEOUT_SECONDS.default },
         ],
       },
       // #1198 — auto-meditate Stage 1 (detect). Default-ON; injects an
       // answer-first capture directive only on a strong signal + within limits.
       {
         hooks: [
-          { type: 'command', command: meditateCaptureCmd('meditate-detect'), timeout: 3000 },
+          { type: 'command', command: meditateCaptureCmd('meditate-detect'), timeout: HOOK_TIMEOUT_SECONDS.default },
         ],
       },
     ];
@@ -442,7 +443,7 @@ function generateHooksConfig(config: HooksConfig): object {
         {
           type: 'command',
           command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/subagent-start.cjs"',
-          timeout: 2000,
+          timeout: HOOK_TIMEOUT_SECONDS.default,
         },
       ],
     },
@@ -456,29 +457,40 @@ function generateHooksConfig(config: HooksConfig): object {
           {
             type: 'command',
             command: 'node "$CLAUDE_PROJECT_DIR/.claude/scripts/session-start-launcher.mjs"',
-            timeout: 5000,
+            timeout: HOOK_TIMEOUT_SECONDS.launcher,
           },
           {
             type: 'command',
             command: autoMemoryCmd('import'),
-            timeout: 8000,
+            timeout: HOOK_TIMEOUT_SECONDS.autoMemory,
           },
         ],
       },
     ];
   }
 
-  // Stop — persist session + sync auto memory + capture continuity digest (#1185)
+  // Stop — sync auto memory + capture continuity digest (#1185)
   if (config.stop) {
     hooks.Stop = [
       {
         hooks: [
-          { type: 'command', command: hookHandlerCmd('session-end'), timeout: 5000 },
-          { type: 'command', command: autoMemoryCmd('sync'), timeout: 10000 },
-          { type: 'command', command: continuityCmd('capture'), timeout: 5000 },
+          { type: 'command', command: autoMemoryCmd('sync'), timeout: HOOK_TIMEOUT_SECONDS.autoMemory },
+          { type: 'command', command: continuityCmd('capture'), timeout: HOOK_TIMEOUT_SECONDS.default },
           // #1198 — auto-meditate Stage 1 (scrape). Default-ON; harvests
           // <meditate-capture> tags from the assistant turn into the ledger.
-          { type: 'command', command: meditateCaptureCmd('meditate-scrape'), timeout: 5000 },
+          { type: 'command', command: meditateCaptureCmd('meditate-scrape'), timeout: HOOK_TIMEOUT_SECONDS.default },
+        ],
+      },
+    ];
+  }
+
+  // SessionEnd — stop tracked background processes. Not on Stop: Stop fires after
+  // every reply, which killed background indexing mid-session.
+  if (config.stop) {
+    hooks.SessionEnd = [
+      {
+        hooks: [
+          { type: 'command', command: hookHandlerCmd('session-end'), timeout: HOOK_TIMEOUT_SECONDS.sessionEnd },
         ],
       },
     ];
@@ -488,7 +500,7 @@ function generateHooksConfig(config: HooksConfig): object {
   if (config.preCompact) {
     hooks.PreCompact = [
       {
-        hooks: [{ type: 'command', command: gateCmd('compact-guidance'), timeout: 3000 }],
+        hooks: [{ type: 'command', command: gateCmd('compact-guidance'), timeout: HOOK_TIMEOUT_SECONDS.default }],
       },
     ];
   }
@@ -501,15 +513,15 @@ function generateHooksConfig(config: HooksConfig): object {
           {
             type: 'command',
             command: hookHandlerCmd('notification'),
-            timeout: 3000,
+            timeout: HOOK_TIMEOUT_SECONDS.default,
           },
         ],
       },
     ];
   }
 
-  // NOTE: TeammateIdle and TaskCompleted are NOT valid Claude Code hook events.
-  // Their configuration lives in moflo.agentTeams.hooks instead (see generateSettings).
+  // moflo wires nothing on TeammateIdle / TaskCompleted. Both are valid Claude Code
+  // events, so a consumer's own hooks there must be left alone.
 
   return hooks;
 }

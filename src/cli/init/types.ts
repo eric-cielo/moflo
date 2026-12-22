@@ -5,6 +5,7 @@
 
 import os from 'os';
 import path from 'path';
+import { HOOK_TIMEOUT_SECONDS } from '../services/hook-wiring.js';
 
 /**
  * Components that can be initialized
@@ -52,7 +53,7 @@ export interface HooksConfig {
   preCompact: boolean;
   /** Enable Notification hooks */
   notification: boolean;
-  /** Hook timeout in milliseconds */
+  /** Hook timeout in seconds (Claude Code's unit) */
   timeout: number;
   /** Continue on hook error */
   continueOnError: boolean;
@@ -339,7 +340,7 @@ export const DEFAULT_INIT_OPTIONS: InitOptions = {
     stop: true,
     preCompact: true,
     notification: true,
-    timeout: 5000,
+    timeout: HOOK_TIMEOUT_SECONDS.default,
     continueOnError: true,
   },
   // Every category. This is not a behaviour change: the session-start launcher

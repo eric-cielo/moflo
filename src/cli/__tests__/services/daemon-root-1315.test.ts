@@ -41,7 +41,7 @@ describe('#1315 — daemon root resolution', () => {
     seedMofloState(root);
 
     // A sub-workspace with its own package.json but NO moflo state — exactly
-    // the waxstak `back-office/ui` shape from the report.
+    // the consumer `back-office/ui` shape from the report.
     subWorkspace = join(root, 'back-office', 'ui');
     mkdirSync(subWorkspace, { recursive: true });
     writeFileSync(join(subWorkspace, 'package.json'), '{"name":"ui"}');

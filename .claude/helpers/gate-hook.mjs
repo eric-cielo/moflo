@@ -163,7 +163,7 @@ var projectDir = (env.CLAUDE_PROJECT_DIR || process.cwd()).replace(/^\/([a-z])\/
 var gateScript = resolve(projectDir, '.claude/helpers/gate.cjs');
 try {
   var output = execFileSync('node', [gateScript, command], {
-    env: env, encoding: 'utf-8', timeout: 5000, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true
+    env: env, encoding: 'utf-8', timeout: 8000, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true
   });
   if (output.trim()) emitAdvisory(output);
   process.exit(0);
