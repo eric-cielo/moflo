@@ -29,7 +29,7 @@ These drive code changes against GitHub issues and the working tree.
 | Skill | Use it when |
 |-------|-------------|
 | `/flo` (alias `/fl`) | Execute a GitHub issue end to end: research → ticket → implement → test → simplify → PR. Detects and processes epics automatically. |
-| `/flo-simplify` (alias `/distill`) | Review the current diff for reuse, quality, and efficiency, then fix what it finds. Effort scales to the diff size. |
+| `/flo-simplify` (alias `/distill`) | Review the current diff for reuse, quality, and efficiency, plus correctness bugs on larger diffs, then fix what it finds. Effort scales to the diff size. |
 | `/quicken` (alias `/perf-audit`) | Audit performance — N+1s, re-renders, missing caching, leaks, redundant work — and prescribe fixes in-thread. Scopes to the diff (or a path). The ad-hoc successor to the removed `optimize` daemon worker. |
 | `/ward` (alias `/test-gaps`) | Audit test coverage — untested functions, uncovered edge cases, missing error/integration tests — and conjure paste-ready skeletons in-thread. Scopes to the diff (or a path). The ad-hoc successor to the removed `testgaps` daemon worker. |
 
