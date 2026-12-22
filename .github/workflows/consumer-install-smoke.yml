@@ -157,6 +157,22 @@ jobs:
       - name: Build all packages
         run: npm run build
 
+      # A cold cache makes every job download the model at once, and Hugging
+      # Face rate-limits some of them. Wait that out here, not inside the tests.
+      - name: Ensure embedding model is downloaded
+        timeout-minutes: 8
+        run: node scripts/ci-warm-embedding-model.mjs
+
+      # Straight after the download, and only if it succeeded: saving after a
+      # failure would pin an empty cache to this key for every later run.
+      - name: Save fastembed model
+        if: steps.cache-fastembed.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/fastembed
+          key: ${{ steps.cache-fastembed.outputs.cache-primary-key }}
+
       - name: Run consumer smoke harness
         if: matrix.harness == 'consumer'
         run: npm run test:smoke -- --warm-donor .work/consumer-warm
@@ -173,14 +189,6 @@ jobs:
       # optimization that runs after every product assertion, so a transient
       # actions/cache post-step failure must never fail this gate. Only save on
       # a miss; key is the restore step's resolved primary key.
-      - name: Save fastembed model
-        if: always() && steps.cache-fastembed.outputs.cache-hit != 'true'
-        continue-on-error: true
-        uses: actions/cache/save@v6
-        with:
-          path: ~/.cache/fastembed
-          key: ${{ steps.cache-fastembed.outputs.cache-primary-key }}
-
       # success() only (#1516): a failed run may have left a broken tree (e.g. a
       # 346 MB ORT with the CUDA EP downloaded). Saving it pins the failure to
       # every later run on this ref, because an exact-key hit skips reinstall.

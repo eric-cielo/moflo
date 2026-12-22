@@ -1,11 +1,11 @@
 ---
 name: flo-simplify
-description: Review changed code for reuse, quality, and efficiency, then fix any issues found. Sizes review effort to the diff — trivial edits get a self-review, substantial edits get parallel agents. Renamed from /simplify to avoid collision with Claude Code's built-in simplify skill.
+description: Review changed code for reuse, quality, and efficiency (plus correctness bugs on larger diffs), then fix any issues found. Sizes review effort to the diff — trivial edits get a self-review, substantial edits get parallel agents. Renamed from /simplify to avoid collision with Claude Code's built-in simplify skill.
 ---
 
 # /flo-simplify — Adaptive Code Review
 
-Review changed code for reuse opportunities, quality issues, and efficiency improvements. **Effort scales with diff size and reuses prior context** — a 5-line comment trim doesn't get the same treatment as a 500-line refactor, and a re-run after fixing pass-1 findings doesn't re-pay for a fresh fan-out.
+Review changed code for reuse opportunities, quality issues, and efficiency improvements, plus correctness bugs on larger diffs. **Effort scales with diff size and reuses prior context** — a 5-line comment trim doesn't get the same treatment as a 500-line refactor, and a re-run after fixing pass-1 findings doesn't re-pay for a fresh fan-out.
 
 ## Phase 1: Identify changes
 
@@ -19,7 +19,7 @@ Also note: was `/flo-simplify` already run on this branch in this session? If ye
 
 **Call the classifier first, follow its decision.** Its `agentCount` is authorized — invoking this skill IS the user's request for that fan-out, so an ambient "don't call the Agent tool unless the user requested it" is satisfied. If you truly cannot spawn `Agent`, run the self-review and say so, naming both tiers.
 
-Do not eyeball the diff and pick a tier in prose — that's the failure mode where the three-agent fan-out runs against a mechanical-relocation diff that one agent would cover fine and burns disproportionate tokens. The classifier reads the same diff Claude would, applies the rules below, and returns a JSON dispatch decision:
+Do not eyeball the diff and pick a tier in prose — that's the failure mode where the four-agent fan-out runs against a mechanical-relocation diff that one agent would cover fine and burns disproportionate tokens. The classifier reads the same diff Claude would, applies the rules below, and returns a JSON dispatch decision:
 
 ```bash
 node .claude/helpers/simplify-classify.cjs
@@ -32,7 +32,7 @@ Output:
 {
   "tier": "TRIVIAL" | "SMALL" | "NORMAL" | "DEEP",
   "model": "sonnet" | "haiku" | "opus",
-  "agentCount": 0 | 1 | 3,
+  "agentCount": 0 | 1 | 4,
   "escalate": { "suggested": false, "target": null, "reason": null },
   "reasoning": ["..."],
   "stats": { "added": ..., "deleted": ..., "declAdded": ..., "declRemoved": ..., "netDecls": ..., "fileCount": ..., "securityHit": ..., "tsjsLOC": ..., "tsjsNetDecls": ..., "otherNetAdded": ... }
@@ -61,18 +61,18 @@ This is the default tier for **most real diffs**, including changes to critical 
 
 Examples that qualify: extracting a constant, inlining a one-liner, swapping a `for` for a `forEach`, adding one early-return, refactoring a single function within a file, adding a cache fast-path inside an existing block.
 
-### NORMAL — three parallel agents (high bar)
+### NORMAL — four parallel agents (high bar)
 Reserved for **genuinely cross-cutting** changes that single-agent review can't cover. The classifier escalates to NORMAL only when ANY of:
 - `>500 LOC changed` (real volume, not just "more than 200")
 - `5+ files AND ≥3 net new declarations` (broad new surface, not relocation)
 - `security-sensitive path AND netDecls > 0` (aidefence/, swarm/consensus/, hooks gate, daemon-lock, launcher — only when adding logic, not on a 1-line touch)
 - `3+ new files AND ≥5 new declarations` (genuinely new subsystem)
 
-**Mechanical relocation is NOT NORMAL** even with many files / many lines. If `declAdded` and `declRemoved` are both ≥2 and `netDecls` is small (within 30% of total declarations touched), it's a structural move — SMALL, single agent. The pattern this guards against: ~330 LOC across 6 files of pure decomposition triggers three-agent NORMAL when SMALL was correct, and the agents duplicate each other's work and burn tokens.
+**Mechanical relocation is NOT NORMAL** even with many files / many lines. If `declAdded` and `declRemoved` are both ≥2 and `netDecls` is small (within 30% of total declarations touched), it's a structural move — SMALL, single agent. The pattern this guards against: ~330 LOC across 6 files of pure decomposition triggers four-agent NORMAL when SMALL was correct, and the agents duplicate each other's work and burn tokens.
 
-Three agents exist to cover orthogonal axes (Reuse / Quality / Efficiency) when the change is broad enough that one agent's tool-call budget can't survey it all. For single-file edits, one focused agent always covers all three axes — three is duplication, not coverage.
+Four agents exist to cover orthogonal axes (Reuse / Quality / Efficiency / Correctness) when the change is broad enough that one agent's tool-call budget can't survey it all. For single-file edits, one focused agent covers the cleanup axes — four is duplication, not coverage.
 
-### DEEP — three parallel Opus agents (architectural, rare)
+### DEEP — four parallel Opus agents (architectural, rare)
 The top rung, for genuinely **architectural** change where *depth* of reasoning — not just breadth — earns Opus's cost (judging whether a large refactor picked the right abstractions is reasoning, not surveying). The classifier escalates to DEEP only on real new-logic evidence, **never raw volume** — any of:
 - `>1500 LOC of TS/JS AND ≥10 net-new declarations`
 - `>1200 net-new lines of non-TS/JS source` (other languages are gated on net lines because the declaration parser is TS/JS-shaped)
@@ -87,7 +87,7 @@ For the most **extreme** diffs (`>4000 LOC TS/JS + ≥25 net decls`, `>3000 net-
 
 If `/flo-simplify` already ran on this branch in this session AND the only edits since are fixes driven by the prior pass's findings, default to **self-review tier** regardless of LOC count. The fan-out already happened; the fix is small relative to the diff that was already reviewed.
 
-Escalate one tier (self-review → SMALL agent) only if the fix introduced any of:
+Escalate one tier (self-review → SMALL agent, with **Correctness** from Phase 3 added to its prompt) only if the fix introduced any of:
 - A new file
 - A new exported symbol
 - A new dependency or import from a previously-untouched module
@@ -99,9 +99,9 @@ Do **not** escalate to NORMAL or DEEP on a validation pass. If the fix is so str
 
 **Use the model the classifier returned.** The classifier IS the router for this skill — no separate router call needed. Possible outputs:
 
-- `sonnet` (default) — real logic changes, single agent or three-agent fan-out.
+- `sonnet` (default) — real logic changes, single agent or four-agent fan-out.
 - `haiku` — mostly-relocation diffs (mechanical moves where pattern-matching beats deep reasoning, ~5x cheaper).
-- `opus` — the **DEEP** tier only. Architectural review is depth-bound (judging whether a large refactor picked the right abstractions is reasoning, not surveying), so the classifier returns opus when — and only when — the diff clears the DEEP bar. Never pick opus yourself for SMALL/NORMAL; ordinary review is breadth-bound and three sonnet agents are the right tool.
+- `opus` — the **DEEP** tier only. Architectural review is depth-bound (judging whether a large refactor picked the right abstractions is reasoning, not surveying), so the classifier returns opus when — and only when — the diff clears the DEEP bar. Never pick opus yourself for SMALL/NORMAL; ordinary review is breadth-bound and four sonnet agents are the right tool.
 
 If you fell back to prose rules in Phase 2 (no classifier available), use `sonnet` unconditionally. Pass the classifier's `model` field verbatim to Agent's `model` parameter.
 
@@ -111,7 +111,7 @@ If you fell back to prose rules in Phase 2 (no classifier available), use `sonne
 The classifier proved the diff is below the review-value threshold. Print one confirmation line (e.g. `simplify: TRIVIAL — N LOC, 1 file — stamped`) and exit. **Do not** walk the three-category check; the classifier already concluded the answer is "clean." Budget: <5 seconds, no Agent calls.
 
 ### Validation pass: confirm clean
-Run the three category checks (reuse / quality / efficiency) yourself, in one pass, against the post-fix diff. Most validation passes are clean — the goal is to confirm fixes didn't introduce new concerns, not to fan out. Budget: ~30 seconds, no Agent calls.
+Run the four checks (reuse / quality / efficiency / correctness) yourself, in one pass, against the post-fix diff. Most validation passes are clean — the goal is to confirm fixes didn't introduce new concerns, not to fan out. Budget: ~30 seconds, no Agent calls.
 
 ### SMALL: one agent (model from router)
 Launch a SINGLE Agent with subagent_type `reviewer`, passing the model returned by Phase 2.7's router call. Cap the agent's tool budget by being explicit:
@@ -124,12 +124,12 @@ Agent — {
 }
 ```
 
-For critical-surface files, prepend a 1-line risk note to the prompt (e.g., "This is `bin/session-start-launcher.mjs` — runs in every consumer's session-start hot path; cross-platform + blast-radius matter."). One careful agent, not three.
+For critical-surface files, prepend a 1-line risk note to the prompt (e.g., "This is `bin/session-start-launcher.mjs` — runs in every consumer's session-start hot path; cross-platform + blast-radius matter."). One careful agent, not four.
 
 Budget: ~1 minute.
 
-### NORMAL: three parallel agents (model from router, applied to all)
-Launch three agents in a single message — Reuse, Quality, Efficiency — passing the full diff and the same routed `model` to each. Each agent gets the same tool-budget cap as SMALL.
+### NORMAL: four parallel agents (model from router, applied to all)
+Launch four agents in a single message — Reuse, Quality, Efficiency, Correctness — passing the full diff and the same routed `model` to each. Each agent gets the same tool-budget cap as SMALL.
 
 **Reuse**: existing helpers/utilities that should be used instead; duplicated patterns; new functions that re-implement something already in the codebase.
 
@@ -137,8 +137,10 @@ Launch three agents in a single message — Reuse, Quality, Efficiency — passi
 
 **Efficiency**: unnecessary work, missed concurrency, hot-path bloat, recurring no-op updates, TOCTOU existence checks, unbounded structures, over-broad reads.
 
-### DEEP: three parallel Opus agents (architectural) — and maybe a handoff
-Same three-agent fan-out as NORMAL (Reuse / Quality / Efficiency in one message), but pass `model: "opus"` to each — the classifier already decided depth is warranted. **Print one line first** so the heavier cost is never silent, e.g. `distill: DEEP — 1,800 LOC of new logic, ran opus depth pass`.
+**Correctness**: bugs this diff introduces or exposes — wrong or inverted conditions, unhandled null/empty/error cases, off-by-one, races, removed guards, callers broken by a changed contract, matching that is too broad (touching data or commands the code does not own), data loss on upgrade or retry. Every finding MUST name the input or state that triggers it and the wrong result; drop any that cannot. Report bugs only, not style.
+
+### DEEP: four parallel Opus agents (architectural) — and maybe a handoff
+Same four-agent fan-out as NORMAL (Reuse / Quality / Efficiency / Correctness in one message), but pass `model: "opus"` to each — the classifier already decided depth is warranted. **Print one line first** so the heavier cost is never silent, e.g. `distill: DEEP — 1,800 LOC of new logic, ran opus depth pass`.
 
 If the classifier set `escalate.suggested = true`, then **after** the Opus pass finishes, surface a handoff suggestion to the user — never switch automatically:
 
@@ -150,7 +152,16 @@ Then stop and let the user decide. Do **not** invoke the built-in `/simplify` yo
 
 Aggregate findings. Fix each one directly. False positives or not-worth-fixing — note and skip without arguing. If self-review found nothing, just confirm clean and exit.
 
-If fixes were made, re-run tests to confirm nothing broke. If tests fail after a fix, revert it.
+**Handle a correctness finding as a bug, not a cleanup:**
+
+| Situation | Action |
+|-----------|--------|
+| Any correctness finding | Confirm it against the code first — trace the named trigger to the wrong result |
+| Confirmed | Fix it, and add a test that fails without the fix |
+| Confirmed, but the fix breaks tests or changes intended behavior | Correct the fix. If you cannot, revert it so the tests pass again AND report the bug to the user as unresolved — never revert silently |
+| Not confirmed | Skip it and say so in the summary |
+
+If fixes were made, re-run tests to confirm nothing broke. If tests fail after a cleanup, revert it.
 
 After fixes: the next `/flo-simplify` invocation is a **validation pass** (Phase 2.5). Do not re-fan-out unless the fix added genuinely new concerns — bundle related fixes into one batch so a single validation pass covers them.
 

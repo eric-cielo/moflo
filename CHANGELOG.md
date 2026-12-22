@@ -19,6 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 The gate and the skill update together at the first session start after upgrading.
 
+### Added — `/flo-simplify` looks for correctness bugs on larger diffs
+
+The NORMAL and DEEP tiers now run four reviewers instead of three. The fourth looks only for bugs the
+diff introduces or exposes, and must name the input that triggers each one. A confirmed bug is fixed
+with a test, or reported as unresolved. The no-agent and single-agent tiers are
+unchanged, so small diffs cost the same as before.
+
 ### Fixed — hook wiring now follows Claude Code's hook contract
 
 Existing projects migrate on their first session after upgrading; no `flo init` is needed. Only

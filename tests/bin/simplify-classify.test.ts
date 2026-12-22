@@ -8,15 +8,15 @@
  *   - mechanical decomposition  → SMALL / 1 agent / haiku
  *   - tiny diff                 → TRIVIAL / 0 agents
  *   - small logic edit          → SMALL / 1 agent
- *   - large diff with new logic → NORMAL / 3 agents
- *   - security-path + new logic → NORMAL / 3 agents
- *   - architectural new logic   → DEEP / 3 opus agents (auto; extreme → handoff suggested)
+ *   - large diff with new logic → NORMAL / 4 agents
+ *   - security-path + new logic → NORMAL / 4 agents
+ *   - architectural new logic   → DEEP / 4 opus agents (auto; extreme → handoff suggested)
  *   - volume without new logic   → never opus (lockfile / reformat / rename / docs)
  *   - default-branch detection  → consumer's actual default branch, not hardcoded 'main'
  */
 import { describe, it, expect, afterEach } from 'vitest';
 import { execFileSync, execSync } from 'child_process';
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'fs';
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, resolve } from 'path';
 import {
@@ -341,18 +341,18 @@ describe('simplify-classify: pure logic via require()', () => {
     expect(decision.model).toBe('sonnet');
   });
 
-  it('large new logic → NORMAL, 3 agents', () => {
+  it('large new logic → NORMAL, 4 agents', () => {
     const decision = classifyDiff(largeNewLogicDiff());
     expect(decision.tier).toBe('NORMAL');
-    expect(decision.agentCount).toBe(3);
+    expect(decision.agentCount).toBe(4);
     expect(decision.model).toBe('sonnet');
     expect(decision.reasoning.join(' ')).toMatch(/>500 LOC|new declaration/i);
   });
 
-  it('security path + new logic → NORMAL, 3 agents', () => {
+  it('security path + new logic → NORMAL, 4 agents', () => {
     const decision = classifyDiff(securityPathNewLogicDiff());
     expect(decision.tier).toBe('NORMAL');
-    expect(decision.agentCount).toBe(3);
+    expect(decision.agentCount).toBe(4);
     expect(decision.stats.securityHit).toBe(true);
     expect(decision.reasoning.join(' ')).toMatch(/security/i);
   });
@@ -469,11 +469,11 @@ describe('simplify-classify: opus escalation (DEEP + handoff)', () => {
   // volume WITHOUT new logic (lockfile bump, reformat, rename, docs) stays off
   // opus. This block is the tuning contract for "only escalate when warranted".
 
-  it('architectural TS subsystem (>1500 LOC, ≥10 net decls) → DEEP / 3 opus agents, no handoff', () => {
+  it('architectural TS subsystem (>1500 LOC, ≥10 net decls) → DEEP / 4 opus agents, no handoff', () => {
     const d = classifyDiff(deepTsjsSubsystemDiff());
     expect(d.tier).toBe('DEEP');
     expect(d.model).toBe('opus');
-    expect(d.agentCount).toBe(3);
+    expect(d.agentCount).toBe(4);
     expect(d.escalate.suggested).toBe(false);
     expect(d.stats.tsjsLOC).toBeGreaterThan(1500);
     expect(d.stats.tsjsNetDecls).toBeGreaterThanOrEqual(10);
@@ -507,7 +507,7 @@ describe('simplify-classify: opus escalation (DEEP + handoff)', () => {
     expect(d.stats.otherNetAdded).toBe(0);
   });
 
-  it('a lockfile bump does not buy the 3-agent NORMAL fan-out on volume alone', () => {
+  it('a lockfile bump does not buy the 4-agent NORMAL fan-out on volume alone', () => {
     const d = classifyDiff(lockfileBumpDiff());
     expect(d.tier).toBe('SMALL');
     expect(d.agentCount).toBe(1);
@@ -673,7 +673,7 @@ describe('simplify-classify: default-branch detection', () => {
   });
 
   it('outside a git repo there is genuinely nothing to measure — still TRIVIAL', () => {
-    // The counterweight: "fail loud" must not mean forcing a three-agent
+    // The counterweight: "fail loud" must not mean forcing a four-agent
     // fan-out over a directory that has no diff to read in the first place.
     const dir = newTempDir('simplify-classify-norepo-');
     const decision = classifyFromGit(undefined, dir);
@@ -760,5 +760,21 @@ describe('simplify-classify: default-branch detection', () => {
     const decision = classifyFromGit(undefined, dir);
     expect(decision.stats).toBeDefined();
     expect(decision.stats.added).toBeGreaterThanOrEqual(4);
+  });
+});
+
+describe('fan-out size matches the review axes in SKILL.md', () => {
+  const skill = readFileSync(resolve(__dirname, '../../.claude/skills/flo-simplify/SKILL.md'), 'utf-8');
+  const axes = [...skill.matchAll(/^\*\*(\w+)\*\*: /gm)].map((m) => m[1]);
+
+  it('defines one reviewer per axis, including correctness', () => {
+    expect(axes).toEqual(['Reuse', 'Quality', 'Efficiency', 'Correctness']);
+  });
+
+  it('dispatches exactly that many agents for a fan-out', () => {
+    // An unmeasurable diff is the shortest route to the NORMAL tier.
+    const decision = decide({ ...parseDiff(''), diffUnavailable: true });
+    expect(decision.tier).toBe('NORMAL');
+    expect(decision.agentCount).toBe(axes.length);
   });
 });

@@ -182,9 +182,9 @@ The `check-before-pr` gate blocks `gh pr create` until a recognised test runner 
 
 ## Phase 4.5: Simplify
 
-The `/flo-simplify` skill reviews changed code for reuse, quality, and efficiency, preserving behavior.
+The `/flo-simplify` skill reviews changed code for reuse, quality, and efficiency, preserving behavior. On larger diffs it also looks for correctness bugs and fixes the ones it confirms.
 
-If `/flo-simplify` edits anything, rerun the tests. If those re-tests fail, revert the simplification and continue with the original code.
+If `/flo-simplify` edits anything, rerun the tests. If those re-tests fail, revert the simplification and continue with the original code — except for a confirmed bug: correct the fix, or revert it and report the bug as unresolved.
 
 The `check-before-pr` gate blocks `gh pr create` until `/flo-simplify` has run since the last code edit.
 
