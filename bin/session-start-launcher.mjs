@@ -10,6 +10,7 @@
 import { spawn, execFileSync } from 'child_process';
 import { existsSync, readFileSync, writeFileSync, unlinkSync, readdirSync, mkdirSync, statSync } from 'fs';
 import { resolve, dirname, join } from 'path';
+import { createHash } from 'crypto';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { mofloDir, resolveStateRoot, findAncestorMofloRoot, COMMON_WALK_SKIP_NAMES } from './lib/moflo-paths.mjs';
 import { repairMemoryDbIfCorrupt } from './lib/db-repair.mjs';
@@ -1287,10 +1288,18 @@ try {
       function recordManifestEntry(manifestKey, dest) {
         let size = null;
         try { size = statSync(dest).size; } catch { /* size left null — drift check still works on file-existence */ }
-        currentManifest.push({ path: manifestKey, size });
+        const entry = { path: manifestKey, size };
+        currentManifest.push(entry);
+        return entry;
+      }
+      // simplify-classify.cjs compares the hash to tell moflo's files from the user's
+      // edits, so only a file this round wrote may have one.
+      function recordWrittenFile(manifestKey, dest) {
+        const entry = recordManifestEntry(manifestKey, dest);
+        try { entry.sha256 = createHash('sha256').update(readFileSync(dest)).digest('hex'); } catch { /* the file then counts as the user's */ }
       }
       const { syncFile, failures: syncFailures } = makeSyncer({
-        onSuccess: (key, dest) => recordManifestEntry(key, dest),
+        onSuccess: (key, dest) => recordWrittenFile(key, dest),
       });
       // Folders this round could not read, so their files must not look retired.
       const unreadPrefixes = [];
@@ -1462,7 +1471,7 @@ try {
             try {
               const content = readFileSync(src, 'utf-8');
               writeFileSync(dest, sessionStartMirrorHeader(file) + content);
-              recordManifestEntry(key, dest);
+              recordWrittenFile(key, dest);
             } catch (err) {
               syncFailures.push({ key, message: errMessage(err), src, dest });
             }

@@ -97,7 +97,7 @@ Do **not** escalate to NORMAL or DEEP on a validation pass. If the fix is so str
 
 ## Phase 2.7: Model selection
 
-**Use the model the classifier returned.** It sizes the review to the diff, so this is the one place moflo picks a model instead of using the user's. Possible outputs:
+**Use the model the classifier returned.** It sizes the review to the diff, so moflo picks the model here instead of using the user's. Possible outputs:
 
 - `sonnet` (default) — real logic changes, single agent or four-agent fan-out.
 - `haiku` — mostly-relocation diffs (mechanical moves where pattern-matching beats deep reasoning, ~5x cheaper).

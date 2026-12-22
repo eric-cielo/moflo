@@ -15,8 +15,9 @@
  *   - default-branch detection  → consumer's actual default branch, not hardcoded 'main'
  */
 import { describe, it, expect, afterEach } from 'vitest';
-import { execFileSync, execSync } from 'child_process';
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs';
+import { execFileSync, execSync, spawnSync } from 'child_process';
+import { createHash } from 'crypto';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, resolve } from 'path';
 import {
@@ -776,5 +777,88 @@ describe('fan-out size matches the review axes in SKILL.md', () => {
     const decision = decide({ ...parseDiff(''), diffUnavailable: true });
     expect(decision.tier).toBe('NORMAL');
     expect(decision.agentCount).toBe(axes.length);
+  });
+});
+
+describe("moflo's own refreshed files are not the user's change", () => {
+  let repo = '';
+  afterEach(() => rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+
+  type Entry = { path: string; size: number; sha256?: string };
+  // An upgrade: moflo rewrites 6 committed files and adds one, and the user fixes a line.
+  function upgradedProject({ manifest = (files: Entry[]): unknown => files, folder = '', edit = (_root: string) => {}, commit = '' } = {}) {
+    repo = mkdtempSync(join(tmpdir(), 'moflo-classify-own-'));
+    const root = join(repo, folder);
+    const git = (...args: string[]) => execFileSync('git',
+      ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: repo, stdio: 'pipe' });
+    mkdirSync(join(root, '.claude', 'scripts'), { recursive: true });
+    mkdirSync(join(root, '.moflo'));
+    writeFileSync(join(repo, '.gitignore'), '.moflo\n');
+    writeFileSync(join(root, 'app.js'), 'const limit = 1;\n');
+    const own = Array.from({ length: 6 }, (_, i) => `.claude/scripts/own${i}.mjs`);
+    for (const file of own) writeFileSync(join(root, file), '// old\n');
+    git('init', '-q', '-b', 'main');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'start');
+    if (commit) {
+      git('checkout', '-q', '-b', 'change');
+      writeFileSync(join(root, own[0]), commit);
+      writeFileSync(join(root, 'app.js'), commit);
+      git('commit', '-q', '-a', '-m', 'change');
+    }
+
+    own.push('.claude/scripts/added.mjs');
+    const refreshed = Array.from({ length: 100 }, (_, i) => `export function f${i}() {}`).join('\n');
+    const sha256 = createHash('sha256').update(refreshed).digest('hex');
+    for (const file of own) writeFileSync(join(root, file), refreshed);
+    writeFileSync(join(root, 'app.js'), 'const limit = 2;\n');
+    writeFileSync(join(root, '.moflo', 'installed-files.json'), JSON.stringify(manifest(own.map((path) => ({ path, size: refreshed.length, sha256 })))));
+    edit(root);
+    return classifyFromGit('main', root);
+  }
+
+  it.each([['the repository root', ''], ['a folder inside the repository', 'packages/app']])('sizes only what the user changed, in %s', (_name, folder) => {
+    const decision = upgradedProject({ folder });
+    expect(decision.stats.files).toEqual([folder ? `${folder}/app.js` : 'app.js']);
+    expect(decision.tier).toBe('TRIVIAL');
+  });
+
+  it('counts a moflo file the user edited, even when its size stays the same', () => {
+    const decision = upgradedProject({
+      edit: (root) => {
+        const file = join(root, '.claude/scripts/own0.mjs');
+        writeFileSync(file, readFileSync(file, 'utf-8').replace('f0', 'g0'));
+      },
+    });
+    expect(decision.stats.files.sort()).toEqual(['.claude/scripts/own0.mjs', 'app.js']);
+  });
+
+  it.each([
+    ['a list without hashes, from an older version', (files: Entry[]) => files.map(({ path, size }) => ({ path, size }))],
+    ['a list of names', (files: Entry[]) => files.map((f) => f.path)],
+    ['a damaged list', () => ({ not: 'a list' })],
+  ])('counts everything given %s', (_name, manifest) => {
+    expect(upgradedProject({ manifest }).stats.fileCount).toBe(8);
+  });
+
+  it('counts what was committed, even after the working tree changed the same file again', () => {
+    const committed = Array.from({ length: 50 }, (_, i) => `export function mine${i}() {}`).join('\n');
+    const { stats } = upgradedProject({ commit: committed });
+    // The user's committed edit to a moflo file ships, although session start has since replaced it.
+    expect(stats.files.sort()).toEqual(['.claude/scripts/own0.mjs', 'app.js']);
+    // 50 lines committed in each file, then replaced by 100 lines and by 1.
+    expect(stats.added).toBe(50 + 100 + 50 + 1);
+  });
+
+  it('lets the pull request gate agree with the skill', () => {
+    upgradedProject();
+    const helpers = join(repo, '.claude', 'helpers');
+    mkdirSync(helpers);
+    for (const file of ['gate.cjs', 'simplify-classify.cjs']) copyFileSync(resolve(__dirname, '../../bin', file), join(helpers, file));
+    writeFileSync(join(repo, '.git', 'info', 'exclude'), '.claude/helpers\n.claude/workflow-state.json\n');
+    const result = spawnSync(process.execPath, [join(helpers, 'gate.cjs'), 'check-before-pr'], {
+      cwd: repo, encoding: 'utf-8', env: { ...process.env, CLAUDE_PROJECT_DIR: repo, TOOL_INPUT_command: 'gh pr create --title t' }, input: '',
+    });
+    expect(result.stdout).toMatch(/Simplify gate auto-passed: branch diff is TRIVIAL \(2 LOC, 1 file/);
   });
 });

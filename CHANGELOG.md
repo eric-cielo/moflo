@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — an independent check in `/verify`
+
+- **One agent that did not write the change checks it** when `/flo-simplify` rates the change `NORMAL` or
+  `DEEP`. It gets the acceptance criteria and the diff, not the author's conclusion. Smaller changes launch
+  no agent, as before.
+- **It always runs on Sonnet**, whatever model you use, and adds about a minute.
+- **Each finding is proven or disproven.** A confirmed one fails the verification, which blocks
+  `gh pr create` until it is fixed.
+- **`hive-mind_review` has a `fixed` outcome** for a confirmed finding, so a fix no longer needs a whole
+  new review.
+
+### Fixed — moflo's own files made small changes look large
+
+Session start refreshes moflo's files after an upgrade. In a project that commits `.claude/`,
+`/flo-simplify` counted them as your change, so a two-line fix could start four reviewers. It now skips
+files moflo wrote, unless you edited them. The `gh pr create` gate does the same.
+
+It also now adds up the committed and uncommitted changes to a file. Before, only the uncommitted ones
+counted, so a large commit could look small.
+
 ### Removed — the model selector and the agent selector
 
 moflo guessed a model and an agent type from words in the task. The guesses were often wrong, and could

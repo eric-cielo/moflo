@@ -1556,11 +1556,20 @@ function classifyForGateSkip(state) {
   // actually about to classify. Returns null if the read failed — the caller
   // must then fall through and force /simplify rather than classify a partial
   // diff.
+  // moflo's own unedited files are left out here too, or the gate would ask for a
+  // review of a change the skill calls trivial.
+  var ownFiles = new Set();
+  var ownFilesInDiff = ownFiles;
+  try {
+    ownFiles = mod.readUneditedMofloFiles(PROJECT_DIR);
+    ownFilesInDiff = mod.fromRepoRoot(ownFiles, PROJECT_DIR);
+  } catch (e) { /* older classifier: every file counts */ }
+
   var untrackedText = null;
   function untrackedSuffix() {
     if (untrackedText !== null) return untrackedText;
     var u;
-    try { u = readUntracked(PROJECT_DIR); } catch (e) { return null; }
+    try { u = readUntracked(PROJECT_DIR, undefined, ownFiles); } catch (e) { return null; }
     if (!u || u.unreadable) return null;
     untrackedText = u.text ? '\n' + u.text : '';
     return untrackedText;
@@ -1568,7 +1577,7 @@ function classifyForGateSkip(state) {
 
   function tryClassify(diffText, label, allowSmallReviewFix) {
     try {
-      var dec = classify(diffText);
+      var dec = classify(diffText, ownFilesInDiff);
       if (dec.tier === 'TRIVIAL') {
         var loc = (dec.stats.added || 0) + (dec.stats.deleted || 0);
         return label + ' is TRIVIAL (' + loc + ' LOC, ' + (dec.stats.fileCount || 0) + ' file(s))';

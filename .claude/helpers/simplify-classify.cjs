@@ -50,6 +50,7 @@
 'use strict';
 
 const { execSync } = require('child_process');
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
@@ -237,7 +238,7 @@ function readDiffFromGit(base, cwd, historyProbe) {
  * device, which would need `/dev/null` vs `NUL` branching (Rule #1). The index
  * is never touched.
  */
-function readUntrackedDiff(cwd, historyProbe) {
+function readUntrackedDiff(cwd, historyProbe, ignored) {
   const root = cwd || process.cwd();
   const out = safeExec('git ls-files --others --exclude-standard -z', cwd ? { cwd } : undefined);
   if (out === null) {
@@ -253,7 +254,7 @@ function readUntrackedDiff(cwd, historyProbe) {
   // POSIX-separated on every platform, so they need no separator translation —
   // only path.resolve to reach the file on disk.
   for (const rel of out.split('\0')) {
-    if (!rel) continue;
+    if (!rel || (ignored && ignored.has(rel))) continue;
     const header = `diff --git a/${rel} b/${rel}\nnew file mode 100644\n`;
 
     let body = null;
@@ -296,10 +297,44 @@ function readUntrackedDiff(cwd, historyProbe) {
 }
 
 /**
- * Parse a unified-diff string into per-file stats and aggregate signals.
- * No git/I/O — pure function over the diff text. Test-friendly.
+ * Files moflo itself wrote into this project and nobody has edited since, by path
+ * from the project folder.
+ *
+ * Session start refreshes them after an upgrade. Where `.claude/` is committed they
+ * then sit in the working tree, and made a two-line fix look like a large change.
+ * A file counts as the user's unless its content matches the recorded hash. Without
+ * a list, as in moflo's own repo, or with one from an older version, all of them count.
  */
-function parseDiff(diff) {
+function readUneditedMofloFiles(cwd) {
+  const root = cwd || process.cwd();
+  const unedited = new Set();
+  let entries;
+  try {
+    entries = JSON.parse(fs.readFileSync(path.join(root, '.moflo', 'installed-files.json'), 'utf-8'));
+  } catch { return unedited; }
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    if (!entry || typeof entry.path !== 'string' || typeof entry.sha256 !== 'string') continue;
+    try {
+      const hash = crypto.createHash('sha256').update(fs.readFileSync(path.resolve(root, entry.path))).digest('hex');
+      // git prints forward slashes on every platform.
+      if (hash === entry.sha256) unedited.add(entry.path.replace(/\\/g, '/'));
+    } catch { /* deleted: let the deletion count */ }
+  }
+  return unedited;
+}
+
+/** The same paths as `git diff` prints them: from the repository root, not the project folder. */
+function fromRepoRoot(files, cwd) {
+  if (files.size === 0) return files;
+  const prefix = (safeExec('git rev-parse --show-prefix', cwd ? { cwd } : undefined) || '').trim();
+  return new Set([...files].map((file) => prefix + file));
+}
+
+/**
+ * Parse a unified-diff string into per-file stats and aggregate signals, leaving
+ * out any file in `ignored`. No git/I/O — pure function over the diff text.
+ */
+function parseDiff(diff, ignored) {
   const lines = diff.split('\n');
   const files = new Map(); // filename → { added, deleted, declAdded, declRemoved, isNew, isRenamed }
   let current = null;
@@ -317,7 +352,11 @@ function parseDiff(diff) {
     let m = ln.match(/^diff --git (?:a\/)?(.+?) (?:b\/)?(.+)$/);
     if (m) {
       const filename = m[2];
-      current = { filename, added: 0, deleted: 0, declAdded: 0, declRemoved: 0, isNew: false, isRenamed: false };
+      // A file changed in a commit and again in the working tree appears twice. Add
+      // the two up, or a large commit hides behind a small edit made after it.
+      current = files.get(filename)
+        || { filename, sections: 0, added: 0, deleted: 0, declAdded: 0, declRemoved: 0, isNew: false, isRenamed: false };
+      current.sections++;
       files.set(filename, current);
       continue;
     }
@@ -338,6 +377,12 @@ function parseDiff(diff) {
       const body = ln.slice(1).trim();
       if (DECL_RE.test(body) || ARROW_DECL_RE.test(body)) current.declRemoved++;
     }
+  }
+
+  // Two sections mean the committed content is not what moflo wrote, so it counts.
+  for (const name of ignored || []) {
+    const file = files.get(name);
+    if (file && file.sections === 1) files.delete(name);
   }
 
   // Aggregate
@@ -527,16 +572,17 @@ function decide(stats) {
   return { tier: 'NORMAL', model: 'sonnet', agentCount: FAN_OUT_AGENTS, escalate: noEscalate(), reasoning: [note], stats };
 }
 
-function classifyDiff(diffText) {
-  return decide(parseDiff(diffText));
+function classifyDiff(diffText, ignored) {
+  return decide(parseDiff(diffText, ignored));
 }
 
 function classifyFromGit(base, cwd) {
   const resolved = base || detectDefaultBranch(cwd);
   const historyProbe = makeHistoryProbe(cwd);
   const tracked = readDiffFromGit(resolved, cwd, historyProbe);
-  const untracked = readUntrackedDiff(cwd, historyProbe);
-  const stats = parseDiff(tracked.text + (untracked.text ? '\n' + untracked.text : ''));
+  const ownFiles = readUneditedMofloFiles(cwd);
+  const untracked = readUntrackedDiff(cwd, historyProbe, ownFiles);
+  const stats = parseDiff(tracked.text + (untracked.text ? '\n' + untracked.text : ''), fromRepoRoot(ownFiles, cwd));
   if (tracked.unreadable || untracked.unreadable) {
     stats.diffUnavailable = true;
     // Both halves can fail independently; surface every reason, not just the
@@ -569,5 +615,5 @@ if (require.main === module) {
 
 module.exports = {
   parseDiff, decide, classifyDiff, classifyFromGit,
-  readUntrackedDiff, detectDefaultBranch, EXEC_MAX_BUFFER, _resetCacheForTest,
+  readUntrackedDiff, readUneditedMofloFiles, fromRepoRoot, detectDefaultBranch, EXEC_MAX_BUFFER, _resetCacheForTest,
 };

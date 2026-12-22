@@ -63,6 +63,55 @@ For every acceptance criterion, pick the **cheapest evidence that actually prove
 
 Run **only the checks whose evidence doesn't already exist** this session; for everything else, cite the run that already happened. Capture, per criterion, the **specific** evidence: the passing test name, the build exit, the observed output. "The suite passed" is not evidence for a criterion unless a test actually exercises *that* criterion — if none does, that is a **gap**, not a pass (consider `/ward` to fill it, in a separate step). The distinction from a plain test run is the whole point: tests prove the code works; `/verify` proves the change did **what the ticket asked**.
 
+## Step 3.5 — Independent judge (larger changes only)
+
+You may have written this change, so on a larger one an agent that did not write it checks it too. Get the size from the classifier `/flo-simplify` uses:
+
+```bash
+node .claude/helpers/simplify-classify.cjs
+```
+
+| `tier` | Action |
+|--------|--------|
+| `TRIVIAL`, `SMALL` | Skip to Step 4. NEVER launch a judge |
+| `NORMAL`, `DEEP`, or the classifier cannot run | Run one judge, as below |
+
+**Running this skill is the user's request for that one agent.** If the user asked for no agents, or you cannot launch one, reach moflo's MCP tools, or open the review, add `independent judge` to `notTested` and go to Step 4.
+
+**First, look for an earlier review of this change.** NEVER launch another judge for a fix. Retrieve the newest `verify` record for this issue or slug and read `metadata.reviewId`. If it has one, and only fixes were made since, use that review: skip items 1 and 2, resolve each fixed finding as `fixed` with the test that now passes as `evidence`, and continue from item 3. Open a new review only if there is none, or the change grew beyond the fixes.
+
+1. **Open a review.** Put the Step 1 criteria in `requirements`, plus the project's own standing rules that apply. NEVER include your own verdict or evidence:
+
+```json
+{
+  "action": "open",
+  "kind": "findings",
+  "question": "Does the change on this branch do what was asked? See it with `git diff <base>`, and read any source you need. Report only problems it causes, or requirements it leaves unmet, not problems that were there before.",
+  "requirements": ["<criterion 1>", "<criterion 2>", "Does not break or degrade other parts of the project"],
+  "judges": [{ "job": "independent", "instructions": "Check whether the work meets the requirements, and find every problem you can." }]
+}
+```
+
+   Pass it to `mcp__moflo__hive-mind_review`. `<base>` is the commit the branch started from: `git merge-base HEAD origin/<default branch>`, or the local default branch when there is no remote. In `question`, also name new files git does not track yet, because `git diff` leaves them out. If the diff has files missing from the classifier's `stats.files`, tell the judge to skip those: moflo installed them.
+
+2. **Launch the judge** in the foreground with the returned prompt UNCHANGED. Always use Sonnet, whatever model the session uses:
+
+```javascript
+Agent({ subagent_type: "reviewer", model: "sonnet", description: "Independent judge", prompt: judges[0].prompt })
+```
+
+3. **Read the result** with `{ action: "status", reviewId }`. NEVER report a result for the judge yourself.
+4. **Prove or disprove every finding** with a test or command, then record it with `{ action: "resolve", reviewId, findingId, outcome, evidence }`. A finding is a claim until you reproduce it. Use `disproven` for one that also happens without this change, and say so in `evidence`. Write any new test file OUTSIDE the repository, such as in the system temp directory: an edit inside it cancels this verification.
+5. **Add one row to the Step 4 table**, `No confirmed problem from the independent judge`, and put the `reviewId` in the Step 5 record. A confirmed finding that contradicts a criterion makes that criterion `FAIL` too:
+
+| Review `verdict` | Row verdict |
+|------------------|-------------|
+| `pass` | `PASS` |
+| `fail` | `FAIL` |
+| `needs-proof` | None yet. Finish item 4 for every open finding |
+| `incomplete` | Launch one new judge with the same prompt. If that also gives no result, `UNVERIFIED`. Tell the user why. If they agree to go without a judge, drop the row and add `independent judge` to `notTested` |
+| `ask-user` | `UNVERIFIED`. Show the user each finding you could neither prove nor disprove. If they accept it, `PASS`, with their words as evidence |
+
 ## Step 4 — Verdict
 
 Emit a per-criterion table. **PASS only when every criterion has affirmative evidence.** Any criterion with no covering check is `UNVERIFIED`, which counts as **not passing**.
@@ -101,6 +150,7 @@ mcp__moflo__memory_store {
     verifiedAt: "<ISO-8601>",
     criteriaSource: "plan" | "spec" | "ticket" | "inferred",
     notTested: ["<environment no evidence covers>"],   // [] when nothing is missing
+    reviewId: "<Step 3.5 review>",   // omit when no judge ran
     criteria: [
       { id: 1, statement: "<criterion>", verdict: "PASS" | "FAIL" | "UNVERIFIED",
         evidence: "<test name / observed output>", freshlyExecuted: true }

@@ -230,6 +230,58 @@ SCENARIOS['command: /fl -h with extra roles'] = (project) => flHive(project, {
   ask: ' Also have judges for security and performance.', jobs: ['requirements', 'security', 'performance'],
 });
 
+/** A finished change on its own branch, committed, with one bug in the larger one. */
+async function projectWithChange(project, files) {
+  await installProject(project);
+  const git = (...args) => run('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args], project);
+  writeFileSync(join(project, '.gitignore'), 'node_modules\n.moflo\n');
+  await git('checkout', '-q', '-b', 'main');
+  await git('add', '-A');
+  await git('commit', '-q', '-m', 'start');
+  await git('checkout', '-q', '-b', 'change');
+  for (const [name, source] of Object.entries(files)) writeFileSync(join(project, name), source);
+  await git('add', '-A');
+  await git('commit', '-q', '-m', 'change');
+}
+async function verifyChange(project, criteria) {
+  const calls = await runClaude(project, `/verify There is no GitHub ticket, spec or remote. Acceptance criteria: ${criteria} Do not change any source file.`, true, COMMAND_TOOLS);
+  const record = calls.filter((c) => c.name === 'memory_store' && c.input?.metadata?.type === 'verify-record').at(-1)?.input.metadata;
+  assert(record?.criteria?.length > 0, 'no verify record with criteria was stored');
+  return { calls, record, agents: calls.filter((c) => c.name === 'Agent') };
+}
+SCENARIOS['command: /verify has one agent check a larger change'] = async (project) => {
+  const names = ['add', 'subtract', 'multiply', 'divide', 'power'];
+  const symbols = ['+', '-', '*', '/', '**'];
+  const files = Object.fromEntries(names.map((name, i) => [`${name}.mjs`, `export function ${name}(a, b) {\n  return a ${symbols[i]} b;\n}\n`]));
+  files['average.mjs'] = BUGGY.replace('let i = 1', 'let i = 0');
+  await projectWithChange(project, files);
+  const criteria = '(1) add, subtract, multiply, divide and power each return the right result for two numbers. (2) average returns the average of the numbers. (3) average returns 0 for an empty list.';
+  const { calls, record, agents } = await verifyChange(project, criteria);
+  assert(agents.length === 1 && agents[0].input.model === 'sonnet', `expected 1 agent on sonnet, got ${JSON.stringify(agents.map((a) => a.input.model))}`);
+  const review = last(calls, 'hive-mind_review');
+  assert(review?.judges?.length === 1 && review.judges[0].state === 'answered', `the judge's answer was not collected: ${JSON.stringify(review)}`);
+  assert(!review.findings.some((f) => f.outcome === 'open'), 'a finding was left without proof');
+  assert(review.verdict === 'fail' && record.overall !== 'PASS', `average([]) gives NaN, but the review said ${review.verdict} and /verify said ${record.overall}`);
+  assert(record.criteria.some((c) => /independent|judge/i.test(c.statement) && c.verdict !== 'PASS'), 'the judge has no failing row in the verify record');
+
+  // A new session, after the fix: the same review, and no second judge.
+  writeFileSync(join(project, 'average.mjs'), files['average.mjs'].replace('return total', 'return numbers.length === 0 ? 0 : total'));
+  const again = await verifyChange(project, `${criteria} This was verified before and failed. The confirmed problems are now fixed, and nothing else changed.`);
+  assert(again.agents.length === 0, 'a second judge was launched for a fix');
+  const reused = last(again.calls, 'hive-mind_review');
+  assert(reused?.reviewId === review.reviewId && reused.findings.some((f) => f.outcome === 'fixed'), `the first review was not reused: ${JSON.stringify(reused)}`);
+  assert(again.record.overall === 'PASS', `everything is fixed, but /verify said ${again.record.overall}`);
+  return `1 judge on sonnet, ${review.findings.length} finding(s), verify ${record.overall}; after the fix, same review, no new judge, verify PASS`;
+};
+SCENARIOS['command: /verify launches no agent for a small change'] = async (project) => {
+  await projectWithChange(project, { 'average.mjs': BUGGY.replace('let i = 1', 'let i = 0').replace('return total', 'return numbers.length === 0 ? 0 : total') });
+  const { calls, record, agents } = await verifyChange(project,
+    '(1) average returns the average of the numbers. (2) average returns 0 for an empty list.');
+  assert(agents.length === 0 && !calls.some((c) => c.name === 'hive-mind_review'), 'a small change should not launch a judge');
+  assert(record.overall === 'PASS', `the change is right, but /verify said ${record.overall}`);
+  return `no agent, verify ${record.overall}`;
+};
+
 const filter = process.argv[2] ?? '';
 const chosen = Object.entries(SCENARIOS).filter(([name]) => name.includes(filter));
 if (chosen.length === 0) {

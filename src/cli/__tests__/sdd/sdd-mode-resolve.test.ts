@@ -13,13 +13,17 @@
  * this whole change exists to eliminate.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { execFileSync } from 'child_process';
 import { mkdirSync, writeFileSync, rmSync } from 'fs';
 import { resolve, join } from 'path';
 import { tmpdir } from 'os';
 
 const CLI = resolve(__dirname, '../../../../bin/cli.js');
+
+// Each test starts the real CLI up to three times, which can pass the 5 s default
+// when the whole suite is running. Matches the limit on each process below.
+vi.setConfig({ testTimeout: 60_000 });
 
 let tmpDir: string;
 

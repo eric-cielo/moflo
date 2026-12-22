@@ -80,6 +80,7 @@ When enforced, `gh pr create` is blocked until the change has been verified end-
 
 - **On by default.** Enforced for every `/flo` run; disable per-project with `gates.verify_before_done: false` or per-run with `--no-verify`. On upgrade, consumers with no `verify_before_done` key start enforcing; an explicit value is preserved. Docs-only diffs are exempt, so a pure-docs PR is never blocked.
 - **Satisfy it by running the `/verify` skill** — `/flo` delegates to it. It exercises the change against the plan's (or ticket's) acceptance criteria and records its own outcome to memory (`namespace: verify, key: verify:<slug>:<UTC time>`, one record per attempt). It reuses the Tests-phase run rather than repeating it (no double verify).
+- **A larger change is also checked by one independent agent.** When the `/flo-simplify` classifier rates the diff `NORMAL` or `DEEP`, `/verify` launches one Sonnet agent with the criteria and the diff, but not your conclusion. Prove or disprove each finding it reports. A confirmed one fails the verification until it is fixed. Smaller changes launch no agent.
 - **A PASS must be backed by its criteria.** The gate treats a PASS as `UNVERIFIED` when the record lists no criteria, or any criterion is not `PASS`.
 - **A source edit invalidates a prior verification** — re-run `/verify` after editing. `/ward` and `/quicken` are targeted audits, not the completion gate.
 

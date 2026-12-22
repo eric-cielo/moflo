@@ -118,7 +118,7 @@ Act on `verdict`, and follow the `next` field it comes with:
 |---|---|
 | `incomplete` | A judge gave no readable result. Launch a new agent for that job. NEVER treat it as a pass. |
 | `needs-proof` | Resolve each open finding. NEVER drop one because only one judge reported it. |
-| `fail` | A finding is confirmed. Fix it, then open a new review. |
+| `fail` | A finding is confirmed. Fix it, then resolve it as `fixed`, with the test that now passes as `evidence`. Open a new review if the fix changed more than the finding needed. |
 | `ask-user` | Show the unresolved findings to the user and let them decide. |
 | `pass` | Continue. |
 | `decided` | Report the choice and every dissent. |
