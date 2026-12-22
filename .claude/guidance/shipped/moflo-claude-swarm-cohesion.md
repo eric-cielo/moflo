@@ -281,15 +281,19 @@ still climbing.
 
 ### Never Pass `name:` to a Fan-Out Spawn
 
-**Label a parallel spawn with `description` and leave the `Agent` tool's `name` unset.** `name`
-registers the spawn as a persistent, `SendMessage`-addressable teammate — use it only when you
-genuinely intend to message that agent later, never for one-shot fan-out work.
+**Label a parallel spawn with `description` and leave the `Agent` tool's `name` unset.** Set `name`
+only when you genuinely intend to `SendMessage` that agent later, never for one-shot fan-out work.
 
-Confirmed on Claude Code 2.1.239: a named spawn returned an `agent_id` and "will receive
-instructions via mailbox", then **never executed its `prompt`** — no output file, absent from
-`ListAgents`, no completion notification, and a follow-up `SendMessage` accepted but never
-processed. The identical unnamed spawn ran and reported normally. This is the exact silent stall the
-deadline above exists to catch.
+What `name` does depends on whether the user has turned on Claude Code's experimental agent teams.
+MoFlo does not turn them on.
+
+| Agent teams | A spawn with `name` |
+|-------------|---------------------|
+| Off (default) | An ordinary agent that finishes, and that `SendMessage` can resume by name |
+| On | A persistent teammate that stays open, idle, after it reports |
+
+On Claude Code 2.1.239 with teams on, a named spawn **never executed its `prompt`** and sent no
+completion notification. This is the silent stall the deadline above exists to catch. 2.1.355 runs it.
 
 ---
 

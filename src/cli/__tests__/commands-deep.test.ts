@@ -1481,11 +1481,12 @@ describe('Init System', () => {
       expect(settings.attribution).toBeUndefined();
     });
 
-    it('should include env with agent teams enabled', () => {
+    it('leaves Claude Code agent teams for the user to turn on', () => {
       const settings = generateSettings(DEFAULT_INIT_OPTIONS) as Record<string, unknown>;
-      expect(settings.env).toBeDefined();
       const env = settings.env as Record<string, string>;
-      expect(env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS).toBe('1');
+      expect(env.MOFLO_HOOKS_ENABLED).toBe('true');
+      expect(env).not.toHaveProperty('CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS');
+      expect(settings.moflo).not.toHaveProperty('agentTeams');
     });
 
     it('should include moflo v3 settings', () => {

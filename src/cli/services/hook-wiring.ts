@@ -624,6 +624,36 @@ export function removeLegacyTeamHooks(settings: Record<string, unknown>): number
     .reduce((n, event) => n + extractHooks(hooks, event, (c) => LEGACY_TEAM_COMMANDS.has(c)).length, 0);
 }
 
+/** Told to the user once, by whichever upgrade path turns agent teams off. */
+export const AGENT_TEAMS_NOTICE =
+  'no longer turns on Claude Code agent teams (experimental), from your next session. To use them, set '
+  + 'CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS to "1" under "env" in .claude/settings.local.json';
+
+/**
+ * Undo moflo turning on Claude Code's experimental agent teams.
+ *
+ * moflo always wrote the setting together with an `agentTeams` block that
+ * nothing reads. That block is the proof the setting is moflo's, so a user who
+ * turns teams on themselves, before or after this runs, keeps them.
+ *
+ * @returns `changed` when anything was removed; `turnedOff` when agent teams were on.
+ */
+export function removeAgentTeamsDefault(
+  settings: Record<string, unknown>,
+): { changed: boolean; turnedOff: boolean } {
+  let changed = false;
+  for (const key of ['moflo', 'claudeFlow']) {
+    const tree = settings[key] as Record<string, unknown> | undefined;
+    if (!tree || typeof tree !== 'object' || !('agentTeams' in tree)) continue;
+    delete tree.agentTeams;
+    changed = true;
+  }
+  const env = settings.env as Record<string, unknown> | undefined;
+  const turnedOff = changed && env?.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS === '1';
+  if (turnedOff) delete env!.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS;
+  return { changed, turnedOff };
+}
+
 /**
  * Describe un-migrated hook wiring without changing `settings`, for `flo doctor`.
  */

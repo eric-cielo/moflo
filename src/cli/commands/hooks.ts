@@ -4204,7 +4204,6 @@ export const hooksCommand: Command = {
     sessionStartCommand,
     preBashCommand,
     postBashCommand,
-    // Agent Teams integration
     // Learning service commands
     learnCommand,
     patternsCommand,
@@ -4265,8 +4264,7 @@ export const hooksCommand: Command = {
     output.printList([
       '🧠 ReasoningBank adaptive learning',
       '⚡ Flash Attention (memory-efficient attention)',
-      '🔍 AgentDB integration (HNSW ANN search)',
-      '👥 Agent Teams integration (auto task assignment)'
+      '🔍 AgentDB integration (HNSW ANN search)'
     ]);
 
     return { success: true };

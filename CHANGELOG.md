@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — moflo no longer turns on Claude Code's agent teams
+
+Agent teams are experimental, off by default in Claude Code, and not used by any moflo feature. While
+they are on, any agent Claude gives a name becomes a teammate, without asking.
+
+- **New projects** no longer get `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS`, or the `moflo.agentTeams`
+  block, which nothing read.
+- **Existing projects** have both removed automatically when you upgrade, with a message: at the next
+  session start, or when you run `flo init`. Teams are off from the session after that. It happens
+  once, so if you turn teams back on, moflo leaves them on.
+- **To use agent teams,** set `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` to `"1"` under `env` in
+  `.claude/settings.local.json`.
+
 ### Added — `swarm_status` shows the agents Claude Code really runs
 
 - **Real agents are recorded.** Hooks record each agent as it starts and finishes. `swarm_status`

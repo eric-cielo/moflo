@@ -57,10 +57,7 @@ export function generateSettings(options: InitOptions): object {
   // Model preferences are stored in moflo settings instead
   // settings.model = 'sonnet'; // Uncomment if you want to set a default model
 
-  // Add Agent Teams configuration (experimental feature)
   settings.env = {
-    // Enable Claude Code Agent Teams for multi-agent coordination
-    CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: '1',
     // moflo-specific environment (#1209 — emit MOFLO_*; readers still accept
     // the pre-rebrand CLAUDE_FLOW_* names as a fallback via env-compat.ts)
     MOFLO_V3_ENABLED: 'true',
@@ -84,30 +81,6 @@ export function generateSettings(options: InitOptions): object {
     modelPreferences: {
       default: 'opus',
       routing: 'haiku',
-    },
-    agentTeams: {
-      enabled: true,
-      teammateMode: 'auto', // 'auto' | 'in-process' | 'tmux'
-      taskListEnabled: true,
-      mailboxEnabled: true, // Uses MessageStore for persistent cross-process messaging
-      coordination: {
-        autoAssignOnIdle: true,       // Auto-assign pending tasks when teammate is idle
-        trainPatternsOnComplete: true, // Train neural patterns when tasks complete
-        notifyLeadOnComplete: true,   // Notify team lead when tasks complete
-        sharedMemoryNamespace: 'agent-teams', // Memory namespace for team coordination
-      },
-      hooks: {
-        teammateIdle: {
-          enabled: true,
-          autoAssign: true,
-          checkTaskList: true,
-        },
-        taskCompleted: {
-          enabled: true,
-          trainPatterns: true,
-          notifyLead: true,
-        },
-      },
     },
     swarm: {
       topology: options.runtime.topology,

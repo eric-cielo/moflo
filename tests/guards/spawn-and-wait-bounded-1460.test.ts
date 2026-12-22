@@ -108,9 +108,10 @@ describe('Fan-out spawns are warned off the Agent `name` parameter', () => {
     expect(nameRule).toMatch(/leave the `Agent` tool's `name` unset/i);
   });
 
-  it('explains that `name` registers an addressable teammate', () => {
+  it('explains what `name` does with agent teams on and off', () => {
     expect(nameRule).toMatch(/SendMessage/);
-    expect(nameRule).toMatch(/teammate/i);
+    expect(nameRule).toMatch(/\| Off \(default\) \| An ordinary agent/);
+    expect(nameRule).toMatch(/\| On \| A persistent teammate/);
   });
 
   it('records the observed failure so the rule is not mistaken for style', () => {

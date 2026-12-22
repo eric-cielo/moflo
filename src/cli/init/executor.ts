@@ -29,7 +29,7 @@ import {
 import { generateClaudeMd } from './claudemd-generator.js';
 import { loadShippedScripts } from './shipped-scripts.js';
 import { writeEnvrc } from './envrc-generator.js';
-import { HOOK_TIMEOUT_SECONDS, removeLegacyTeamHooks, repairHookWiring, rewriteIncorrectHookWiring } from '../services/hook-wiring.js';
+import { HOOK_TIMEOUT_SECONDS, removeLegacyTeamHooks, repairHookWiring, removeAgentTeamsDefault, rewriteIncorrectHookWiring } from '../services/hook-wiring.js';
 import { locateMofloRootPath } from '../services/moflo-require.js';
 import { errorDetail } from '../shared/utils/error-detail.js';
 import { readMofloEnv } from '../services/env-compat.js';
@@ -256,11 +256,13 @@ export interface UpgradeResult {
   addedCommands?: string[];
   /** Added by --settings flag */
   settingsUpdated?: string[];
+  /** Agent teams were on because moflo set them, and no longer are. */
+  agentTeamsTurnedOff?: boolean;
 }
 
 /**
  * Merge new settings into existing settings.json
- * Preserves user customizations while adding new features like Agent Teams
+ * Preserves user customizations while adding new features
  * Uses platform-specific commands for Mac, Linux, and Windows
  */
 function mergeSettingsForUpgrade(existing: Record<string, unknown>): Record<string, unknown> {
@@ -276,7 +278,6 @@ function mergeSettingsForUpgrade(existing: Record<string, unknown>): Record<stri
   const existingEnv = (existing.env as Record<string, string>) || {};
   const newEnv: Record<string, string> = {
     ...existingEnv,
-    CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: '1',
     // #1209 — emit MOFLO_* names; carry any pre-rebrand value forward, then
     // drop the legacy keys so a consumer's settings.json ends up clean.
     MOFLO_V3_ENABLED: existingEnv.MOFLO_V3_ENABLED || existingEnv.CLAUDE_FLOW_V3_ENABLED || 'true',
@@ -289,7 +290,7 @@ function mergeSettingsForUpgrade(existing: Record<string, unknown>): Record<stri
   delete newEnv.PATH;
   merged.env = newEnv;
 
-  // 2. Merge hooks (preserve existing, add new Agent Teams + auto-memory hooks)
+  // 2. Merge hooks (preserve existing, add new auto-memory hooks)
   const existingHooks = (existing.hooks as Record<string, unknown[]>) || {};
   merged.hooks = { ...existingHooks };
 
@@ -354,7 +355,7 @@ function mergeSettingsForUpgrade(existing: Record<string, unknown>): Record<stri
     // Remove invalid fields: refreshMs, enabled (not supported by Claude Code)
   };
 
-  // 4. Merge moflo settings (preserve existing, add agentTeams + memory).
+  // 4. Merge moflo settings (preserve existing, add memory).
   // #1209 — read the canonical `moflo.*` tree, falling back to the pre-rebrand
   // `claudeFlow.*` tree, write `moflo.*`, then drop the legacy tree so the
   // consumer's settings.json migrates in place. The `hooks.locked` escape
@@ -368,22 +369,6 @@ function mergeSettingsForUpgrade(existing: Record<string, unknown>): Record<stri
     ...existingMofloTree,
     version: existingMofloTree.version || '3.0.0',
     enabled: existingMofloTree.enabled !== false,
-    agentTeams: {
-      enabled: true,
-      teammateMode: 'auto',
-      taskListEnabled: true,
-      mailboxEnabled: true,
-      coordination: {
-        autoAssignOnIdle: true,
-        trainPatternsOnComplete: true,
-        notifyLeadOnComplete: true,
-        sharedMemoryNamespace: 'agent-teams',
-      },
-      hooks: {
-        teammateIdle: { enabled: true, autoAssign: true, checkTaskList: true },
-        taskCompleted: { enabled: true, trainPatterns: true, notifyLead: true },
-      },
-    },
     memory: {
       ...existingMemory,
       learningBridge: existingMemory.learningBridge ?? { enabled: true },
@@ -681,15 +666,15 @@ export async function executeUpgrade(targetDir: string, _upgradeSettings = false
       if (fs.existsSync(settingsPath)) {
         try {
           const existingSettings = JSON.parse(fs.readFileSync(settingsPath, 'utf-8'));
+          // Before the merge, which drops the legacy tree that can hold moflo's marker.
+          result.agentTeamsTurnedOff = removeAgentTeamsDefault(existingSettings).turnedOff;
           const mergedSettings = mergeSettingsForUpgrade(existingSettings);
           fs.writeFileSync(settingsPath, JSON.stringify(mergedSettings, null, 2), 'utf-8');
           result.updated.push('.claude/settings.json');
           result.settingsUpdated = [
-            'env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS',
             'hooks.SessionStart (auto-memory import)',
             'hooks.Stop (auto-memory sync)',
             'hooks (repaired gate wirings, timeouts in seconds, session-end on SessionEnd)',
-            'moflo.agentTeams',
             'moflo.memory (learningBridge, memoryGraph, agentScopes)',
             'statusLine',
           ];
@@ -701,7 +686,7 @@ export async function executeUpgrade(targetDir: string, _upgradeSettings = false
         const defaultSettings = generateSettings(DEFAULT_INIT_OPTIONS);
         fs.writeFileSync(settingsPath, JSON.stringify(defaultSettings, null, 2), 'utf-8');
         result.created.push('.claude/settings.json');
-        result.settingsUpdated = ['Created new settings.json with Agent Teams'];
+        result.settingsUpdated = ['Created new settings.json'];
       }
     }
 
