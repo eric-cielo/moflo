@@ -4,14 +4,14 @@
  *
  *   npm run test:real-agent            all scenarios
  *   npm run test:real-agent -- hive    only those whose name contains "hive"
- *   npm run test:real-agent -- /fl     the commands users type, in a fresh install
+ *   npm run test:real-agent -- /fl     the commands users type, in fresh and upgraded installs
  *
  * Not part of `npm test` or CI: it needs a signed-in Claude Code and uses some of
  * the account's usage. Run it when the hooks, swarm or hive-mind change, or when
  * Claude Code does. Needs `npm run build` first.
  *
- * Each feature is paired with a run where no agent works, which must not count as
- * success. Results are judged from tool output and records on disk, never from
+ * Swarm and hive-mind each have a run where no agent works, which must not count
+ * as success. Results are judged from tool output and records on disk, never from
  * what Claude says it did.
  */
 import { spawn } from 'node:child_process';
@@ -19,6 +19,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFile
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { stopConsumerProcesses } from '../harness/consumer-smoke/lib/populated.mjs';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const load = (file) => import(pathToFileURL(join(repo, 'dist/src/cli/services', file)).href);
@@ -48,13 +49,26 @@ function createProject() {
   return project;
 }
 
-/** A project with this build installed from its package and set up by `flo init`, as a user would have. */
-async function installProject(project) {
+/**
+ * A project with this build installed from its package, as a user would have: set up by
+ * `flo init`, or by an earlier release and then only updated through npm.
+ */
+async function installProject(project, { upgradeFrom } = {}) {
   const tarball = await (packed ??= packBuild());
   rmSync(join(project, '.claude'), { recursive: true, force: true });
   await run('git', ['init', '-q'], project);
+  if (upgradeFrom) {
+    await run('npm', ['install', '-D', upgradeFrom], project);
+    await run('npx', ['flo', 'init', '--yes'], project);
+  }
   await run('npm', ['install', '-D', tarball], project);
-  await run('npx', ['flo', 'init', '--yes'], project);
+  if (upgradeFrom) {
+    // An unreleased build has the published version number, and moflo upgrades only when it changes.
+    const manifest = join(project, 'node_modules', 'moflo', 'package.json');
+    writeFileSync(manifest, JSON.stringify({ ...JSON.parse(readFileSync(manifest, 'utf8')), version: '999.0.0' }, null, 2));
+  } else {
+    await run('npx', ['flo', 'init', '--yes'], project);
+  }
   writeFileSync(join(project, 'average.mjs'), BUGGY);
 }
 
@@ -68,7 +82,9 @@ async function packBuild() {
 /** Not spawnSync: that would stop the other scenarios from reading their output. */
 function run(command, args, cwd) {
   return new Promise((done, fail) => {
-    const child = spawn(command, args, { cwd, shell: process.platform === 'win32' });
+    // Windows needs a shell for npm and npx, and a shell needs quotes around a path with spaces.
+    const windows = process.platform === 'win32';
+    const child = spawn(command, windows ? args.map((a) => (/\s/.test(a) ? `"${a}"` : a)) : args, { cwd, shell: windows });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (d) => { stdout += d; });
@@ -195,16 +211,24 @@ SCENARIOS['command: /fl -s runs real agents'] = async (project) => {
   assert(agents.length > 0, 'the swarm was set up, but no agent ran');
   return `${agents.length} real agent(s): ${agents.map((a) => a.agentType).join(', ')}`;
 };
-SCENARIOS['command: /fl -h collects real judgements'] = async (project) => {
-  await installProject(project);
-  await runClaude(project, `/fl -h ${TASK}`, true, COMMAND_TOOLS);
+async function flHive(project, { install, ask = '', jobs = [] } = {}) {
+  await installProject(project, install);
+  await runClaude(project, `/fl -h ${TASK}${ask}`, true, COMMAND_TOOLS);
   const dir = join(project, '.moflo', 'reviews');
   const reviews = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(readFileSync(join(dir, f), 'utf8'))) : [];
   const ran = new Set(readLiveAgents(project).map((a) => a.agentId));
   const answered = new Set(reviews.flatMap((r) => r.answers.filter((a) => a.readable && ran.has(a.agentId)).map((a) => a.agentId)));
   assert(answered.size >= 3, `expected answers from at least 3 real agents, got ${answered.size} in ${reviews.length} review(s)`);
-  return `${answered.size} real judges answered in ${reviews.length} review(s)`;
-};
+  const answeredJobs = reviews.flatMap((r) => r.answers.filter((a) => a.readable).map((a) => a.job));
+  const silent = jobs.filter((job) => !answeredJobs.some((a) => a.includes(job)));
+  assert(silent.length === 0, `no answer for the requested role(s) ${silent.join(', ')}; got ${answeredJobs.join(', ')}`);
+  return `${answered.size} real judges answered in ${reviews.length} review(s): ${answeredJobs.join(', ')}`;
+}
+SCENARIOS['command: /fl -h collects real judgements'] = (project) => flHive(project);
+SCENARIOS['command: /fl -h after upgrading from the published version'] = (project) => flHive(project, { install: { upgradeFrom: 'moflo@latest' } });
+SCENARIOS['command: /fl -h with extra roles'] = (project) => flHive(project, {
+  ask: ' Also have judges for security and performance.', jobs: ['requirements', 'security', 'performance'],
+});
 
 const filter = process.argv[2] ?? '';
 const chosen = Object.entries(SCENARIOS).filter(([name]) => name.includes(filter));
@@ -212,6 +236,7 @@ if (chosen.length === 0) {
   console.error(`No scenario matches "${filter}". Choose from: ${Object.keys(SCENARIOS).join('; ')}`);
   process.exit(1);
 }
+const projects = [];
 const results = await Promise.all(chosen.map(async ([name, run]) => {
   const project = createProject();
   try {
@@ -220,9 +245,14 @@ const results = await Promise.all(chosen.map(async ([name, run]) => {
     const recorded = (() => { try { return readdirSync(join(project, '.moflo')).join(', '); } catch { return 'nothing'; } })();
     return { ok: false, line: `FAIL  ${name}: ${err.message}\n      recorded: ${recorded}` };
   } finally {
-    rmSync(project, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    projects.push(project);
   }
 }));
+// Last, because stopping blocks. moflo's background processes would outlive their folders.
+for (const project of projects) {
+  if (existsSync(join(project, 'node_modules', 'moflo'))) stopConsumerProcesses(project);
+  rmSync(project, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}
 rmSync(packDir, { recursive: true, force: true });
 for (const { line } of results) console.log(line);
 if (results.some((r) => !r.ok)) process.exitCode = 1;

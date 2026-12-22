@@ -88,6 +88,16 @@ describe('hive-mind_review: findings', () => {
     expect((await status(reviewId)).verdict).toBe('pass');
   });
 
+  it('needs an answer from every judge when there are more than three', async () => {
+    const jobs = ['requirements', 'edge-cases', 'disprove', 'security', 'performance'];
+    const { reviewId, judges } = await open({ judges: jobs.map((job) => ({ job, instructions: `Judge ${job}.` })) });
+    expect(judges.map((j: { job: string }) => j.job)).toEqual(jobs);
+    jobs.slice(0, 4).forEach((job, i) => judge(`a${i}`, reviewId, job, none));
+    expect((await status(reviewId)).verdict).toBe('incomplete');
+    judge('a4', reviewId, jobs[4], none);
+    expect((await status(reviewId)).verdict).toBe('pass');
+  });
+
   it('is incomplete, never a pass, when no agent ran', async () => {
     const { reviewId } = await open();
     expect((await status(reviewId)).verdict).toBe('incomplete');

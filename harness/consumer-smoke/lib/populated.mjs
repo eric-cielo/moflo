@@ -420,7 +420,7 @@ function runLauncher(consumerDir, { env, label = 'populated:launcher-exit' } = {
  * so a daemon that was mid-startup when we looked is caught and stopped too.
  * If it never stays down, warn rather than silently inspecting a racing DB.
  */
-function stopConsumerProcesses(consumerDir, { rounds = 3, settleMs = 1500 } = {}) {
+export function stopConsumerProcesses(consumerDir, { rounds = 3, settleMs = 1500 } = {}) {
   const lockFile = join(consumerDir, MOFLO_DIR, 'daemon.lock');
   for (let round = 0; round < rounds; round++) {
     // Re-sweep every round: a task that survived the previous sweep can

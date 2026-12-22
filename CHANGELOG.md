@@ -14,9 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Every finding is kept** until it is proven or disproven, even if one judge reported it. A missing or
   unreadable result makes the review incomplete, never a pass.
 - **`kind: "choice"`** lets the judges vote between options that cannot be proven, and reports each dissent.
-- **`/fl -h` uses it**, instead of the main session casting every vote.
+- **`/fl -h` uses it**, instead of the main session casting every vote. Ask for more judges or other roles
+  in plain words, such as "also have judges for security".
 - **`npm run test:real-agent`** now runs real agents through swarm and hive-mind, including `/fl -s` and
-  `/fl -h` in a fresh install, and checks that a run where no agent works does not count as success.
+  `/fl -h` in fresh and upgraded installs, and checks that a run where no agent works does not count as success.
 
 ### Changed — hive-mind votes are checked
 

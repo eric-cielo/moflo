@@ -84,7 +84,7 @@ mcp__moflo__hive-mind_review({ action: "open", kind: "findings",
 // 3. Launch one agent per returned judge, in one message, with its prompt UNCHANGED
 Agent({ subagent_type: "reviewer", prompt: judges[0].prompt })
 Agent({ subagent_type: "reviewer", prompt: judges[1].prompt })
-Agent({ subagent_type: "reviewer", prompt: judges[2].prompt })
+Agent({ subagent_type: "reviewer", prompt: judges[2].prompt })   // and any others
 
 // 4. When all have finished, read the result
 mcp__moflo__hive-mind_review({ action: "status", reviewId })
@@ -92,6 +92,16 @@ mcp__moflo__hive-mind_review({ action: "status", reviewId })
 // 5. Prove or disprove each finding with a test or command, then record it
 mcp__moflo__hive-mind_review({ action: "resolve", reviewId, findingId: "F1",
   outcome: "confirmed", evidence: "<what you ran and what it showed>" })
+```
+
+Three standard judges run by default: `requirements`, `edge-cases` and `disprove`. When the user asks for other roles or more agents, or the ticket needs a specialist, pass `judges` in step 2. The list replaces the standard three, so include those you still want. Launch one agent per judge, and give each a different job:
+```javascript
+judges: [
+  { job: "requirements", instructions: "Check each requirement in turn. Look for one the work does not meet." },
+  { job: "edge-cases", instructions: "Look for unusual input, leftover state and other operating systems." },
+  { job: "disprove", instructions: "Assume the work is wrong and try to prove it." },
+  { job: "security", instructions: "Look for ways an attacker could misuse this." }
+]
 ```
 
 For a `choice`, name the options in step 2 and skip step 5:
