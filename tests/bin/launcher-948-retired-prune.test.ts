@@ -164,7 +164,7 @@ describe('retired-files helper (#948)', () => {
     });
 
     it('prunes a CRLF copy whose LF-normalized content matches a known (LF) hash (Rule #1)', () => {
-      // The waxstak case: moflo ships LF, the manifest records the LF hash, but
+      // The consumer case: moflo ships LF, the manifest records the LF hash, but
       // the consumer file is CRLF (git autocrlf on Windows). Raw bytes differ;
       // the EOL-normalized fallback must still recognize it as un-customized.
       const root = makeTempRoot('classify-crlf');
@@ -370,7 +370,7 @@ describe('retired-files helper (#948)', () => {
       expect(persistedManifest.find((e) => e.path === '.claude/agents/v3/will-be-pruned.md')).toBeUndefined();
     });
 
-    it('prunes a CRLF-converted shipped file end-to-end (Rule #1 — the waxstak case)', () => {
+    it('prunes a CRLF-converted shipped file end-to-end (Rule #1 — the consumer case)', () => {
       // Windows consumer: moflo shipped LF, manifest carries the LF hash, but
       // the file on disk is CRLF (git core.autocrlf=true). Pre-fix this stayed
       // on disk forever — Claude Code kept loading the retired subagent every

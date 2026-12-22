@@ -87,7 +87,7 @@ describe('checkNestedMofloIslands (#1174)', () => {
   });
 
   it('finds a husk seven levels deep (past the old depth-5 bound)', async () => {
-    // The waxstak case verbatim. At the old maxDepth of 5 the walk reported a
+    // The consumer case verbatim. At the old maxDepth of 5 the walk reported a
     // clean tree while this sat there with a live daemon bound to it.
     seedMofloDb(root);
     const deep = path.join(root, 'back-office', 'ui', 'src', 'layout', 'Dashboard', 'Header', 'HeaderContent');

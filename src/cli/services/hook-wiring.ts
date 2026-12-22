@@ -13,8 +13,30 @@
 interface HookEntry {
   type: string;
   command: string;
+  /** Seconds — Claude Code's unit for hook timeouts, not milliseconds. */
   timeout: number;
 }
+
+/**
+ * Timeouts for every hook moflo wires, in SECONDS.
+ *
+ * moflo used to write milliseconds here (`3000` = 50 minutes), so Claude Code
+ * never enforced them; only the wrappers' own limits applied (`gate-hook.mjs` 8s,
+ * `prompt-hook.mjs` 3s). Keep these above those, and deliberately roomy: a gate killed by its timeout fails OPEN, and a
+ * killed recorder leaves its gate shut for work that was actually done.
+ *
+ * `launcher` is far larger because an upgrade session migrates the database and
+ * re-embeds memory inline; killing it part-way strands the upgrade.
+ *
+ * `hook-block-hash.ts` repeats these values (both modules must stay import-free);
+ * `hook-timeout-migration.test.ts` fails if they disagree.
+ */
+export const HOOK_TIMEOUT_SECONDS = {
+  default: 10,
+  autoMemory: 15,
+  sessionEnd: 30,
+  launcher: 300,
+} as const;
 
 /**
  * #1398 — remove the legacy `attribution` block from a consumer's settings.json.
@@ -203,15 +225,15 @@ export const REQUIRED_HOOK_WIRING: ReadonlyArray<{ event: string; pattern: strin
  * Gate commands use node with $CLAUDE_PROJECT_DIR helpers for portability.
  */
 export const HOOK_ENTRY_MAP: Record<string, HookEntryMapping> = {
-  'check-before-scan':       { event: 'PreToolUse',       matcher: '^(Glob|Grep)$',              hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs" check-before-scan', timeout: 3000 } },
-  'check-before-read':       { event: 'PreToolUse',       matcher: '^Read$',                     hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs" check-before-read', timeout: 3000 } },
+  'check-before-scan':       { event: 'PreToolUse',       matcher: '^(Glob|Grep)$',              hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs" check-before-scan', timeout: HOOK_TIMEOUT_SECONDS.default } },
+  'check-before-read':       { event: 'PreToolUse',       matcher: '^Read$',                     hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs" check-before-read', timeout: HOOK_TIMEOUT_SECONDS.default } },
   // #1171 — matchers widened to cover `PowerShell` tool; the gate logic was
   // always shell-agnostic but the matcher was Bash-anchored, leaving a bypass.
-  'check-dangerous-command':  { event: 'PreToolUse',       matcher: '^(Bash|PowerShell)$',        hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs" check-dangerous-command', timeout: 2000 } },
-  'check-before-pr':          { event: 'PreToolUse',       matcher: '^(Bash|PowerShell)$',        hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs" check-before-pr', timeout: 2000 } },
+  'check-dangerous-command':  { event: 'PreToolUse',       matcher: '^(Bash|PowerShell)$',        hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs" check-dangerous-command', timeout: HOOK_TIMEOUT_SECONDS.default } },
+  'check-before-pr':          { event: 'PreToolUse',       matcher: '^(Bash|PowerShell)$',        hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs" check-before-pr', timeout: HOOK_TIMEOUT_SECONDS.default } },
   // Story #1274 — verify-before-done. Same matcher as check-before-pr (both gate `gh pr create`).
-  'check-before-done':        { event: 'PreToolUse',       matcher: '^(Bash|PowerShell)$',        hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs" check-before-done', timeout: 2000 } },
-  'record-task-created':      { event: 'PostToolUse',      matcher: '^TaskCreate$',               hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/gate.cjs" record-task-created', timeout: 2000 } },
+  'check-before-done':        { event: 'PreToolUse',       matcher: '^(Bash|PowerShell)$',        hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs" check-before-done', timeout: HOOK_TIMEOUT_SECONDS.default } },
+  'record-task-created':      { event: 'PostToolUse',      matcher: '^TaskCreate$',               hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/gate.cjs" record-task-created', timeout: HOOK_TIMEOUT_SECONDS.default } },
   // record-memory-searched MUST go through gate-hook.mjs (not gate.cjs directly)
   // — the wrapper forwards Claude Code's session_id as HOOK_SESSION_ID, which
   // markMemorySearched needs to stamp the per-actor map (#879).
@@ -219,55 +241,55 @@ export const HOOK_ENTRY_MAP: Record<string, HookEntryMapping> = {
   // (`^...$` semantics), so a bare `mcp__moflo__memory_` never fires for any
   // tool name (#929 regression — the hook silently no-ops, leaving every
   // memory_search uncounted by the gate).
-  'record-memory-searched':   { event: 'PostToolUse',      matcher: '^mcp__moflo__memory_(search|retrieve|list|stats|store)$', hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs" record-memory-searched', timeout: 3000 } },
+  'record-memory-searched':   { event: 'PostToolUse',      matcher: '^mcp__moflo__memory_(search|retrieve|list|stats|store)$', hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs" record-memory-searched', timeout: HOOK_TIMEOUT_SECONDS.default } },
   // #1331 — no `check-task-transition` entry (see REQUIRED_HOOK_WIRING above).
-  'record-learnings-stored':  { event: 'PostToolUse',      matcher: '^mcp__moflo__memory_store$', hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/gate.cjs" record-learnings-stored', timeout: 2000 } },
+  'record-learnings-stored':  { event: 'PostToolUse',      matcher: '^mcp__moflo__memory_store$', hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/gate.cjs" record-learnings-stored', timeout: HOOK_TIMEOUT_SECONDS.default } },
   // #1171 — widened to ^(Bash|PowerShell)$ so PS reads / PS-invoked tests credit
   // the same gates as Bash. Name kept as `check-bash-memory` for backwards compat.
   // PreToolUse since #1132: grafting it under PostToolUse — as this entry did —
   // would repair a consumer into a gate that reports a read it can no longer stop.
-  'check-bash-memory':        { event: 'PreToolUse',       matcher: '^(Bash|PowerShell)$',        hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs" check-bash-memory', timeout: 2000 } },
-  'record-test-run':          { event: 'PostToolUse',      matcher: '^(Bash|PowerShell)$',        hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs" record-test-run', timeout: 2000 } },
+  'check-bash-memory':        { event: 'PreToolUse',       matcher: '^(Bash|PowerShell)$',        hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs" check-bash-memory', timeout: HOOK_TIMEOUT_SECONDS.default } },
+  'record-test-run':          { event: 'PostToolUse',      matcher: '^(Bash|PowerShell)$',        hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs" record-test-run', timeout: HOOK_TIMEOUT_SECONDS.default } },
   // #1338 follow-up — same Bash/PowerShell PostToolUse block as record-test-run.
-  'record-bash-swarm-init':   { event: 'PostToolUse',      matcher: '^(Bash|PowerShell)$',        hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs" record-bash-swarm-init', timeout: 2000 } },
-  'record-skill-run':         { event: 'PostToolUse',      matcher: '^Skill$',                    hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs" record-skill-run', timeout: 2000 } },
+  'record-bash-swarm-init':   { event: 'PostToolUse',      matcher: '^(Bash|PowerShell)$',        hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs" record-bash-swarm-init', timeout: HOOK_TIMEOUT_SECONDS.default } },
+  'record-skill-run':         { event: 'PostToolUse',      matcher: '^Skill$',                    hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs" record-skill-run', timeout: HOOK_TIMEOUT_SECONDS.default } },
   // #1393 — MCP halves of the swarm/hive init recorders. gate.cjs (not
   // gate-hook.mjs) and these exact matchers mirror hook-block-hash.ts:164-165
   // and settings-generator.ts; all four copies must agree or the drift
   // detector and repairHookWiring undo each other on every session start.
-  'record-swarm-init':        { event: 'PostToolUse',      matcher: '^mcp__moflo__swarm_init$',   hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/gate.cjs" record-swarm-init', timeout: 2000 } },
-  'record-hive-init':         { event: 'PostToolUse',      matcher: '^mcp__moflo__hive-mind_init$', hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/gate.cjs" record-hive-init', timeout: 2000 } },
+  'record-swarm-init':        { event: 'PostToolUse',      matcher: '^mcp__moflo__swarm_init$',   hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/gate.cjs" record-swarm-init', timeout: HOOK_TIMEOUT_SECONDS.default } },
+  'record-hive-init':         { event: 'PostToolUse',      matcher: '^mcp__moflo__hive-mind_init$', hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/gate.cjs" record-hive-init', timeout: HOOK_TIMEOUT_SECONDS.default } },
   // Story #1274 — record the native /verify skill run (same ^Skill$ matcher as record-skill-run).
-  'record-verify-run':        { event: 'PostToolUse',      matcher: '^Skill$',                    hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs" record-verify-run', timeout: 2000 } },
+  'record-verify-run':        { event: 'PostToolUse',      matcher: '^Skill$',                    hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs" record-verify-run', timeout: HOOK_TIMEOUT_SECONDS.default } },
   // #1393 — shares the ^mcp__moflo__memory_store$ block with record-learnings-stored;
   // repairHookWiring appends it there rather than creating a second block.
   // MUST route through gate-hook.mjs, NOT gate.cjs: the TOOL_INPUT_* env vars
   // gate.cjs reads are built by gate-hook.mjs from the hook's stdin payload, so a
   // direct gate.cjs invocation would see neither the key nor the `metadata` object
   // carrying the verdict — the hook would fire and record nothing.
-  'record-verify-outcome':    { event: 'PostToolUse',      matcher: '^mcp__moflo__memory_store$', hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs" record-verify-outcome', timeout: 2000 } },
-  'reset-edit-gates':         { event: 'PostToolUse',      matcher: '^(Write|Edit|MultiEdit)$',   hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs" reset-edit-gates', timeout: 2000 } },
+  'record-verify-outcome':    { event: 'PostToolUse',      matcher: '^mcp__moflo__memory_store$', hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs" record-verify-outcome', timeout: HOOK_TIMEOUT_SECONDS.default } },
+  'reset-edit-gates':         { event: 'PostToolUse',      matcher: '^(Write|Edit|MultiEdit)$',   hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs" reset-edit-gates', timeout: HOOK_TIMEOUT_SECONDS.default } },
   // #931 — Agent-time advisory; never blocks. Pulled the TaskCreate REMINDER
   // and namespace hint out of prompt-reminder so they fire only when Claude is
   // actually about to spawn an Agent. Routed via gate-hook.mjs so Claude Code's
   // session_id is forwarded as HOOK_SESSION_ID — the namespace hint emission
   // is per-actor single-shot (mirror of #879's record-memory-searched fix).
-  'check-before-agent':       { event: 'PreToolUse',       matcher: '^Agent$',                    hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs" check-before-agent', timeout: 2000 } },
+  'check-before-agent':       { event: 'PreToolUse',       matcher: '^Agent$',                    hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs" check-before-agent', timeout: HOOK_TIMEOUT_SECONDS.default } },
   // Re-add the prompt-hook.mjs wiring as its own bare UserPromptSubmit block
   // when missing. Empty matcher = bare block, like settings-generator emits.
-  'prompt-hook.mjs':          { event: 'UserPromptSubmit', matcher: '',                           hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/prompt-hook.mjs"', timeout: 3000 } },
+  'prompt-hook.mjs':          { event: 'UserPromptSubmit', matcher: '',                           hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/prompt-hook.mjs"', timeout: HOOK_TIMEOUT_SECONDS.default } },
   // Defensive safety-net — runs gate.cjs `prompt-state-reset` if prompt-hook.mjs
   // throws before completing the per-prompt state reset. State-only, no emission.
-  'prompt-state-reset':       { event: 'UserPromptSubmit', matcher: '',                           hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs" prompt-state-reset', timeout: 3000 } },
+  'prompt-state-reset':       { event: 'UserPromptSubmit', matcher: '',                           hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs" prompt-state-reset', timeout: HOOK_TIMEOUT_SECONDS.default } },
   // #1185 — passive session-continuity capture (Stop hook). Bare block (no
   // matcher), like the UserPromptSubmit entries; Claude Code fires every Stop
-  // block, so a separate block alongside session-end/sync is fine.
-  'session-continuity.mjs':   { event: 'Stop',             matcher: '',                           hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/scripts/session-continuity.mjs" capture', timeout: 5000 } },
+  // block, so a separate block alongside the auto-memory sync is fine.
+  'session-continuity.mjs':   { event: 'Stop',             matcher: '',                           hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/scripts/session-continuity.mjs" capture', timeout: HOOK_TIMEOUT_SECONDS.default } },
   // #1198 — auto-meditate capture. Default-ON (the script no-ops only when
   // auto_meditate.enabled is false). Bare blocks (no matcher), like the other
   // UserPromptSubmit/Stop entries.
-  'meditate-detect':          { event: 'UserPromptSubmit', matcher: '',                           hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/scripts/meditate-capture.mjs" meditate-detect', timeout: 3000 } },
-  'meditate-scrape':          { event: 'Stop',             matcher: '',                           hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/scripts/meditate-capture.mjs" meditate-scrape', timeout: 5000 } },
+  'meditate-detect':          { event: 'UserPromptSubmit', matcher: '',                           hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/scripts/meditate-capture.mjs" meditate-detect', timeout: HOOK_TIMEOUT_SECONDS.default } },
+  'meditate-scrape':          { event: 'Stop',             matcher: '',                           hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/scripts/meditate-capture.mjs" meditate-scrape', timeout: HOOK_TIMEOUT_SECONDS.default } },
 };
 
 export interface RepairResult {
@@ -467,6 +489,151 @@ export const MATCHER_REWRITE_RULES: ReadonlyArray<MatcherRewriteRule> = [
   },
 ];
 
+// ────────────────────────────────────────────────────────────────────────────
+// Hook contract migration — timeouts in seconds, session-end on SessionEnd.
+//
+// Runs inside `rewriteIncorrectHookWiring` rather than as a new export so that a
+// consumer's PREVIOUS launcher, which already calls that function from the newly
+// installed package, applies it on the first session after an upgrade.
+// ────────────────────────────────────────────────────────────────────────────
+
+/** Scripts moflo ships into `.claude/`. Hooks running anything else are the consumer's. */
+const MOFLO_HOOK_SCRIPTS: ReadonlySet<string> = new Set([
+  'gate.cjs', 'gate-hook.mjs', 'hook-handler.cjs', 'prompt-hook.mjs', 'subagent-start.cjs',
+  'auto-memory-hook.mjs', 'session-start-launcher.mjs', 'session-continuity.mjs', 'meditate-capture.mjs',
+]);
+
+/** Smallest value that can only be a millisecond timeout moflo wrote by mistake. */
+const MIN_MILLISECOND_TIMEOUT = 1000;
+
+/**
+ * A hook command that is moflo's and nothing else: one script, plain arguments,
+ * and at most the error-swallowing suffix older versions wrote. Anchored so a
+ * command the consumer extended (`… session-end && ./backup.sh`) is NOT matched:
+ * that hook is theirs, and rewriting it could drop their half.
+ */
+const MOFLO_COMMAND_RE =
+  /^node "?[^"&|;<>]*\.claude\/(?:helpers|scripts)\/([\w.-]+)"?((?: [\w-]+)*)(?: 2>\/dev\/null)?(?: \|\| true)?$/;
+
+function parseMofloCommand(command: unknown): { script: string; args: string } | null {
+  const match = typeof command === 'string' ? command.trim().match(MOFLO_COMMAND_RE) : null;
+  return match && MOFLO_HOOK_SCRIPTS.has(match[1]) ? { script: match[1], args: match[2].trim() } : null;
+}
+
+function isSessionEndCommand(command: unknown): boolean {
+  const parsed = parseMofloCommand(command);
+  return parsed?.script === 'hook-handler.cjs' && parsed.args === 'session-end';
+}
+
+/** The timeout moflo wires for `command`, or null when the command is not moflo's. */
+function mofloHookTimeout(command: unknown): number | null {
+  const parsed = parseMofloCommand(command);
+  if (!parsed) return null;
+  if (parsed.script === 'session-start-launcher.mjs') return HOOK_TIMEOUT_SECONDS.launcher;
+  if (parsed.script === 'auto-memory-hook.mjs') return HOOK_TIMEOUT_SECONDS.autoMemory;
+  return isSessionEndCommand(command) ? HOOK_TIMEOUT_SECONDS.sessionEnd : HOOK_TIMEOUT_SECONDS.default;
+}
+
+type LooseBlock = { matcher?: unknown; hooks?: unknown };
+type LooseHook = Record<string, unknown>;
+
+function hookList(block: LooseBlock | null | undefined): LooseHook[] {
+  return Array.isArray(block?.hooks)
+    ? (block.hooks as unknown[]).filter((h): h is LooseHook => !!h && typeof h === 'object')
+    : [];
+}
+
+/**
+ * Take the hooks whose command matches out of `hooks[event]`, dropping only the
+ * blocks and event keys that this empties. Returns the hooks removed.
+ */
+function extractHooks(
+  hooks: Record<string, unknown>, event: string, matches: (command: unknown) => boolean,
+): LooseHook[] {
+  if (!Array.isArray(hooks[event])) return [];
+  const removed: LooseHook[] = [];
+  const kept: unknown[] = [];
+  for (const block of hooks[event] as LooseBlock[]) {
+    const taken = hookList(block).filter((h) => matches(h.command));
+    if (taken.length === 0) { kept.push(block); continue; }
+    removed.push(...taken);
+    const rest = (block.hooks as unknown[]).filter((h) => !taken.includes(h as LooseHook));
+    if (rest.length > 0) kept.push({ ...block, hooks: rest });
+  }
+  if (removed.length === 0) return removed;
+  if (kept.length > 0) hooks[event] = kept; else delete hooks[event];
+  return removed;
+}
+
+/** Replace millisecond timeouts on moflo's own hooks. Returns how many changed. */
+function convertMillisecondTimeouts(hooks: Record<string, unknown>): number {
+  let count = 0;
+  for (const blocks of Object.values(hooks)) {
+    if (!Array.isArray(blocks)) continue;
+    for (const hook of (blocks as LooseBlock[]).flatMap(hookList)) {
+      if (typeof hook.timeout !== 'number' || hook.timeout < MIN_MILLISECOND_TIMEOUT) continue;
+      const seconds = mofloHookTimeout(hook.command);
+      if (seconds === null) continue;
+      hook.timeout = seconds;
+      count++;
+    }
+  }
+  return count;
+}
+
+/**
+ * Move `hook-handler.cjs session-end` from `Stop` to `SessionEnd`. `Stop` fires
+ * after every reply, so the handler was killing moflo's background indexing
+ * mid-session. Returns how many `Stop` entries were removed.
+ */
+function relocateSessionEndHook(hooks: Record<string, unknown>): number {
+  const moved = extractHooks(hooks, 'Stop', isSessionEndCommand);
+  if (moved.length === 0) return 0;
+  const sessionEnd = Array.isArray(hooks.SessionEnd) ? (hooks.SessionEnd as LooseBlock[]) : [];
+  if (!sessionEnd.flatMap(hookList).some((h) => isSessionEndCommand(h.command))) {
+    sessionEnd.push({ hooks: [moved[0]] });
+  }
+  hooks.SessionEnd = sessionEnd;
+  return moved.length;
+}
+
+const LEGACY_CLI = 'npx @claude-flow/cli@latest hooks'; // LEGACY-BRAND: old installs carry this
+
+/** The exact POSIX and Windows commands early versions wrote for these events. */
+const LEGACY_TEAM_COMMANDS: ReadonlySet<unknown> = new Set([
+  `${LEGACY_CLI} teammate-idle --auto-assign true 2>/dev/null || true`,
+  `${LEGACY_CLI} teammate-idle --auto-assign true 2>$null; exit 0`,
+  `[ -n "$TASK_ID" ] && ${LEGACY_CLI} task-completed --task-id "$TASK_ID" --train-patterns true 2>/dev/null || true`,
+  `if ($env:TASK_ID) { ${LEGACY_CLI} task-completed --task-id $env:TASK_ID --train-patterns true 2>$null }; exit 0`,
+]);
+
+/**
+ * Remove the `TeammateIdle` / `TaskCompleted` hooks early moflo versions wrote.
+ * Both are real Claude Code events, so only moflo's own retired commands go; a
+ * consumer's hooks on those events are kept.
+ */
+export function removeLegacyTeamHooks(settings: Record<string, unknown>): number {
+  const hooks = settings.hooks as Record<string, unknown> | undefined;
+  if (!hooks || typeof hooks !== 'object') return 0;
+  return ['TeammateIdle', 'TaskCompleted']
+    .reduce((n, event) => n + extractHooks(hooks, event, (c) => LEGACY_TEAM_COMMANDS.has(c)).length, 0);
+}
+
+/**
+ * Describe un-migrated hook wiring without changing `settings`, for `flo doctor`.
+ */
+export function findStaleHookContract(settings: Record<string, unknown>): string[] {
+  const hooks = settings.hooks;
+  if (!hooks || typeof hooks !== 'object') return [];
+  const copy = JSON.parse(JSON.stringify(hooks)) as Record<string, unknown>;
+  const found: string[] = [];
+  const moved = relocateSessionEndHook(copy);
+  if (moved > 0) found.push('session-end runs after every reply (Stop) instead of at session end');
+  const converted = convertMillisecondTimeouts(copy);
+  if (converted > 0) found.push(`${converted} hook timeout(s) in milliseconds; Claude Code reads seconds`);
+  return found;
+}
+
 export interface RewriteResult {
   /** The (mutated) settings */
   settings: Record<string, unknown>;
@@ -492,10 +659,10 @@ export function rewriteIncorrectHookWiring(
       const eventArray = hooks[eventName];
       if (!Array.isArray(eventArray)) continue;
       for (const block of eventArray as Array<Record<string, unknown>>) {
-        const blockHooks = block.hooks;
+        const blockHooks = block?.hooks;
         if (!Array.isArray(blockHooks)) continue;
         for (const h of blockHooks as Array<Record<string, unknown>>) {
-          if (typeof h.command === 'string' && h.command.includes(rule.from)) {
+          if (typeof h?.command === 'string' && h.command.includes(rule.from)) {
             h.command = (h.command as string).split(rule.from).join(rule.to);
             count++;
           }
@@ -511,11 +678,11 @@ export function rewriteIncorrectHookWiring(
       const eventArray = hooks[eventName];
       if (!Array.isArray(eventArray)) continue;
       for (const block of eventArray as Array<Record<string, unknown>>) {
-        if (block.matcher !== rule.from) continue;
-        const blockHooks = block.hooks;
+        if (block?.matcher !== rule.from) continue;
+        const blockHooks = block?.hooks;
         if (!Array.isArray(blockHooks)) continue;
         const hasMatchingCmd = (blockHooks as Array<Record<string, unknown>>).some(
-          (h) => typeof h.command === 'string' && h.command.includes(rule.cmdContains),
+          (h) => typeof h?.command === 'string' && h.command.includes(rule.cmdContains),
         );
         if (!hasMatchingCmd) continue;
         block.matcher = rule.to;
@@ -524,6 +691,12 @@ export function rewriteIncorrectHookWiring(
     }
     if (count > 0) rewrites.push({ name: rule.name, count });
   }
+
+  // After the command rewrites, so a command they just corrected is recognised.
+  const moved = relocateSessionEndHook(hooks);
+  if (moved > 0) rewrites.push({ name: 'session-end: Stop → SessionEnd', count: moved });
+  const converted = convertMillisecondTimeouts(hooks);
+  if (converted > 0) rewrites.push({ name: 'hook timeouts: milliseconds → seconds', count: converted });
 
   return { settings, rewrites };
 }

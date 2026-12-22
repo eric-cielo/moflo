@@ -160,12 +160,12 @@ describe('computeHookBlockDrift — AC test cases', () => {
   });
 
   it('AC: a future hook event ships — drift detects the missing event without nuking unrelated hooks', () => {
-    // Simulate a future moflo version that ships a `SessionEnd` event the
+    // Simulate a future moflo version that ships a `FutureEvent` event the
     // consumer doesn't yet have. The reference (synthesised here) includes it;
     // the consumer is on today's reference.
     const futureReference = JSON.parse(JSON.stringify(getReferenceHookBlock())) as Record<string, unknown>;
-    (futureReference as Record<string, unknown[]>).SessionEnd = [
-      { hooks: [{ type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/session-end.cjs"', timeout: 5000 }] },
+    (futureReference as Record<string, unknown[]>).FutureEvent = [
+      { hooks: [{ type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/future-event.cjs"', timeout: 5000 }] },
     ];
 
     const consumer = getReferenceHookBlock();
@@ -174,7 +174,7 @@ describe('computeHookBlockDrift — AC test cases', () => {
     expect(report.drifted).toBe(true);
     // Exactly one missing entry — the new event
     expect(report.missing.length).toBe(1);
-    expect(report.missing[0].event).toBe('SessionEnd');
+    expect(report.missing[0].event).toBe('FutureEvent');
     // No unrelated drift — every other event is identical
     expect(report.extra.length).toBe(0);
     // Confirm unrelated existing matchers are unchanged in the consumer
@@ -254,7 +254,7 @@ describe('applyWholesaleRegeneration (#896)', () => {
   });
 
   it('#1180: preserves consumer customisations (non-moflo helper commands) while dropping stale moflo entries', () => {
-    // Repro of the waxstak shape: consumer has a PostToolUse customisation
+    // Repro of the consumer shape: consumer has a PostToolUse customisation
     // calling their own helper (`project-analysis-gate.cjs`) alongside a
     // stale moflo entry (`gate.cjs session-reset` from before #842). The
     // wholesale path used to drop both — it must now preserve the consumer

@@ -103,7 +103,7 @@ Both run **before** the daemon is restarted in stage 4 so a concurrent sql.js fl
 
 **Never flip the upgrade notice to "completed" at the end of stage 3.** The flip lives inside `commitVersionStamp`, in stage 3's sync block. Stage 3 opens the notice as `in-progress` before the long-running work; the stamp commit flips it to `completed` with a 2-minute TTL and sets `upgradeNoticeFinalized` so the exit handler leaves it alone. Stage 0-pre of the next session-start wipes any leftover.
 
-Everything between the sync block and the end of stage 3 is best-effort work that routinely outlives the 5s SessionStart hook timeout. A launcher killed there used to leave the notice `in-progress`, and the statusline painted "(updating…)" for the full 5-minute in-progress TTL with nothing running. A run that never reaches the stamp did not complete its upgrade — flipping to `completed` there would paint success over exactly that failure. ([#1363](https://github.com/eric-cielo/moflo/issues/1363).)
+Everything between the sync block and the end of stage 3 is best-effort work that can outlive the SessionStart hook timeout. A launcher killed there used to leave the notice `in-progress`, and the statusline painted "(updating…)" for the full 5-minute in-progress TTL with nothing running. A run that never reaches the stamp did not complete its upgrade — flipping to `completed` there would paint success over exactly that failure. ([#1363](https://github.com/eric-cielo/moflo/issues/1363).)
 
 | Launcher outcome | Notice on disk | Statusline renders |
 |---|---|---|

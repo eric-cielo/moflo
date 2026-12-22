@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — hook wiring now follows Claude Code's hook contract
+
+Existing projects migrate on their first session after upgrading; no `flo init` is needed. Only
+commands that are entirely moflo's are changed. A project's own hooks, including any that chain
+extra commands onto a moflo hook, are left as they are.
+
+- **Hook timeouts are written in seconds.** moflo wrote milliseconds, so `3000` meant 50 minutes and
+  a hung hook was never cut off by Claude Code. Most hooks now get 10s; the session-start launcher
+  gets 300s because upgrade sessions migrate and re-embed inline.
+- **`session-end` runs on `SessionEnd` instead of `Stop`.** `Stop` fires after every reply, so
+  moflo's background indexing was being killed mid-session.
+- **`init --upgrade` keeps a project's own `TeammateIdle` and `TaskCompleted` hooks.** Both are valid
+  events; only the commands early moflo versions wrote are removed. It also no longer adds a second
+  auto-memory sync.
+- **`gate-hook.mjs` allows gates 8s instead of 5s**, so a slow machine is less likely to lose a
+  recorded test or simplify run and be stuck at the PR gate.
+- **`flo doctor` reports un-migrated hooks and `flo healer --fix` repairs them.**
+- The `/flo -s` examples pass `agentType` to `agent_spawn`, and the subagent guidance no longer
+  claims `.claude/guidance/*.md` loads automatically.
+
+**Teams that commit `.claude/settings.json`:** upgrade together. A teammate still on an older moflo
+will write the old values back until they upgrade.
+
 ### Fixed — the local HNSW path no longer silently drops search results
 
 Three defects in the approximate-nearest-neighbor path combined into non-deterministic recall

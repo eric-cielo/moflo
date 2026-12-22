@@ -11,7 +11,7 @@ import { basename, dirname, isAbsolute, join, parse, relative, resolve } from 'p
 import { output } from '../output.js';
 import { errorDetail } from '../shared/utils/error-detail.js';
 import { atomicWriteFileSync } from '../shared/utils/atomic-file-write.js';
-import { normalizeLegacyFileToolRules, repairHookWiring } from '../services/hook-wiring.js';
+import { normalizeLegacyFileToolRules, repairHookWiring, rewriteIncorrectHookWiring } from '../services/hook-wiring.js';
 import { findProjectDaemonPids, getDaemonLockHolder } from '../services/daemon-lock.js';
 import { findProjectRoot, hasMofloStateMarker, resolveStateRoot } from '../services/project-root.js';
 import { legacyMemoryDbPath, legacyMemoryDbBakPath, memoryDbPath, mofloDir } from '../services/moflo-paths.js';
@@ -200,9 +200,10 @@ async function fixGateHealthHooks(): Promise<boolean> {
     try {
       const raw = readFileSync(settingsPath, 'utf8');
       const settings = JSON.parse(raw) as Record<string, unknown>;
+      const { rewrites } = rewriteIncorrectHookWiring(settings);
       const { repaired } = repairHookWiring(settings);
-      if (repaired.length > 0) {
-        writeFileSync(settingsPath, JSON.stringify(settings, null, 2), 'utf-8');
+      if (rewrites.length > 0 || repaired.length > 0) {
+        atomicWriteFileSync(settingsPath, JSON.stringify(settings, null, 2));
       }
     } catch {
       wiringFixed = false;

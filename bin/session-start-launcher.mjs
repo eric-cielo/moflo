@@ -277,7 +277,7 @@ let upgradeNoticeContext = null;
 
 // Commit the version stamp = "this version's files are in place". Written the
 // moment sync + manifest succeed (dogfood has no sync to do), NOT deferred to
-// the end of §3 — so a launcher killed by the 5s SessionStart hook-timeout
+// the end of §3 — so a launcher killed by the SessionStart hook-timeout
 // during later best-effort §3 work (hook-drift, CLAUDE.md injection drift,
 // embeddings migration, …) still records the upgrade, and the next session
 // stops re-detecting it. That end-of-§3 deferral was the root of the indefinite
@@ -288,7 +288,7 @@ let upgradeNoticeContext = null;
 // #1363: this is also the moment the statusline notice flips to 'completed'.
 // The flip used to live at the end of §3 (old §3f), after every best-effort
 // stage — hook-drift, CLAUDE.md injection, embeddings migration, the memory
-// re-index that advertises 30-60s. A launcher killed by the 5s SessionStart
+// re-index that advertises 30-60s. A launcher killed by the SessionStart
 // hook-timeout never reached it, so the notice stayed 'in-progress' and the
 // statusline painted "(updating…)" for the full 5-minute in-progress TTL with
 // nothing actually running. Marking completion here — where the upgrade has
@@ -878,7 +878,7 @@ function rearmedCompactionState() {
 }
 
 // Bounded at 500ms by readHookStdin and short-circuited on a TTY, so a withheld
-// stdin cannot eat the 5000ms SessionStart budget (hook-block-hash.ts). Read
+// stdin cannot stall session start. Read
 // here rather than at the top of the file so the cost lands next to its only
 // consumer.
 const hookPayload = await readHookStdin();
@@ -932,7 +932,7 @@ if (!CONTINUING_SESSION_SOURCES.has(sessionSource)) {
 
 // ── 2a. Recycle daemon when behind installed version (#1054 follow-up) ──────
 // Promoted from §3a-pre to run BEFORE §3's file-sync work. The launcher has
-// a 5000ms SessionStart hook timeout (src/cli/services/hook-block-hash.ts);
+// a SessionStart hook timeout (HOOK_TIMEOUT_SECONDS.launcher, hook-wiring.ts);
 // §0c (DB repair) + §3 (file-sync, manifest, cherry-pick) + stopDaemon's
 // up-to-4s graceful poll routinely exceeds it on upgrade sessions, killing
 // the launcher mid-§3. Result: §3a-pre never ran on the very sessions that
@@ -1101,7 +1101,7 @@ try {
 
     // #1173 Option B: eager-stamp recovery. A prior session reached §3f and
     // wrote the 'completed' notice but was killed before §3g committed the
-    // stamp (5s SessionStart hook timeout, post-§3f exception, ...). The
+    // stamp (SessionStart hook timeout, post-§3f exception, ...). The
     // upgrade work is already done; we just need to land the stamp so
     // subsequent sessions stop re-entering this branch. Heuristic: notice
     // captured at §0-pre shows status='completed' AND to===installedVersion
@@ -2707,7 +2707,7 @@ try {
 // The flip to 'completed' — and the upgradeNoticeFinalized flag that tells the
 // exit handler not to clear it — used to run here, at the very end of §3.
 // Everything between the sync block and this point is best-effort work that
-// routinely outlives the 5s SessionStart hook timeout, so on a slow upgrade
+// routinely outlives the SessionStart hook timeout, so on a slow upgrade
 // the launcher was killed before reaching it and the notice stayed
 // 'in-progress'. commitVersionStamp now owns the flip (#1363); see the
 // rationale there. Deliberately NOT reinstated as a fallback: a run that never
@@ -2716,7 +2716,7 @@ try {
 
 // ── 3g. (removed) Version stamp now commits eagerly on sync success ──────────
 // The stamp used to be deferred to here ("written LAST", #730). That made it
-// vulnerable to the 5s SessionStart hook-timeout kill: a launcher killed during
+// vulnerable to the SessionStart hook-timeout kill: a launcher killed during
 // the best-effort §3 stages above never reached this point, so the stamp stayed
 // stale and every subsequent session re-detected the same upgrade — the
 // indefinite "updating…" loop. The stamp now commits inside §3's sync block the

@@ -35,10 +35,10 @@ TaskCreate({ subject: "🔍 [Reviewer] Run /flo-simplify on changed files", ... 
 mcp__moflo__swarm_init({ topology: "hierarchical", maxAgents: 8, strategy: "specialized" })
 
 // 3. Register each agent with the coordinator — MANDATORY
-mcp__moflo__agent_spawn({ type: "researcher", ... })
-mcp__moflo__agent_spawn({ type: "coder", ... })
-mcp__moflo__agent_spawn({ type: "tester", ... })
-mcp__moflo__agent_spawn({ type: "reviewer", ... })
+mcp__moflo__agent_spawn({ agentType: "researcher", ... })
+mcp__moflo__agent_spawn({ agentType: "coder", ... })
+mcp__moflo__agent_spawn({ agentType: "tester", ... })
+mcp__moflo__agent_spawn({ agentType: "reviewer", ... })
 
 // 4. Now safe to dispatch via Agent tool for parallel execution
 Agent({ prompt: "...", subagent_type: "researcher", run_in_background: true })

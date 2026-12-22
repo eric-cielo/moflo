@@ -60,7 +60,7 @@ Two passes share `src/cli/services/hook-wiring.ts`:
 | Pass | Function | What it does |
 |------|----------|--------------|
 | **Repair missing** | `repairHookWiring()` | Adds any required hook entry (`REQUIRED_HOOK_WIRING`) that isn't present in the consumer's settings. Idempotent — won't add duplicates. |
-| **Rewrite stale** | `rewriteIncorrectHookWiring()` | Applies known-fix substring rewrites (`HOOK_REWRITE_RULES`) to existing hook commands. Idempotent — a command already at the corrected form is a no-op. |
+| **Rewrite stale** | `rewriteIncorrectHookWiring()` | Applies known-fix substring rewrites (`HOOK_REWRITE_RULES`) to existing hook commands. Also converts moflo's own hook timeouts from milliseconds to seconds and moves `session-end` from `Stop` to `SessionEnd`. Idempotent — a command already at the corrected form is a no-op. |
 
 A rewrite rule looks like:
 
@@ -72,7 +72,7 @@ A rewrite rule looks like:
 }
 ```
 
-If your `.claude/settings.json` has the `from` form, the launcher rewrites it to `to` and surfaces `moflo: updated .claude/settings.json (rewrote N stale hook wirings)` on stdout. Unrelated hooks you've added — custom loggers, project-specific gates, anything not on the known-fix list — are preserved.
+If your `.claude/settings.json` has the `from` form, the launcher rewrites it to `to` and surfaces `moflo: updated .claude/settings.json (rewrote N stale hook wirings)` on stdout. Unrelated hooks you've added — custom loggers, project-specific gates, anything not on the known-fix list — are preserved, timeouts included. Claude Code reads hook timeouts in **seconds**, so check any you copied from an older moflo hook: `3000` means 50 minutes.
 
 ---
 

@@ -23,6 +23,7 @@ import { createHash } from 'crypto';
 export interface HookEntry {
   type: string;
   command: string;
+  /** Seconds. Values mirror HOOK_TIMEOUT_SECONDS in hook-wiring.ts. */
   timeout: number;
 }
 
@@ -113,42 +114,42 @@ const autoMemory = (sub: string, timeout: number) => helperHook('auto-memory-hoo
 export function getReferenceHookBlock(): HooksTree {
   return {
     PreToolUse: [
-      { matcher: '^(Write|Edit|MultiEdit)$', hooks: [gateHook('check-before-implement', 3000), handler('post-edit', 5000)] },
-      { matcher: '^(Glob|Grep)$',             hooks: [gateHook('check-before-scan', 3000)] },
-      { matcher: '^Read$',                    hooks: [gateHook('check-before-read', 3000)] },
+      { matcher: '^(Write|Edit|MultiEdit)$', hooks: [gateHook('check-before-implement', 10), handler('post-edit', 10)] },
+      { matcher: '^(Glob|Grep)$',             hooks: [gateHook('check-before-scan', 10)] },
+      { matcher: '^Read$',                    hooks: [gateHook('check-before-read', 10)] },
       {
         // #1171 — widened to cover `PowerShell` tool; without this PS-tool
         // calls bypass the dangerous/pr/memory gates on Windows.
         matcher: '^(Bash|PowerShell)$',
         hooks: [
-          gateHook('check-dangerous-command', 2000),
-          gateHook('check-before-pr', 2000),
+          gateHook('check-dangerous-command', 10),
+          gateHook('check-before-pr', 10),
           // Story #1274 (Epic #1269) — verify-before-done (inert unless opted in).
-          gateHook('check-before-done', 2000),
+          gateHook('check-before-done', 10),
           // #1132 — moved from PostToolUse so process.exit(2) actually blocks.
-          gateHook('check-bash-memory', 2000),
+          gateHook('check-bash-memory', 10),
         ],
       },
       // #931 — TaskCreate REMINDER + namespace hint advisory at Agent-spawn time.
       // Routed via gate-hook.mjs so HOOK_SESSION_ID is forwarded for per-actor
       // single-shot emission of the namespace hint.
-      { matcher: '^Agent$',                   hooks: [gateHook('check-before-agent', 2000)] },
+      { matcher: '^Agent$',                   hooks: [gateHook('check-before-agent', 10)] },
     ],
     PostToolUse: [
       {
         matcher: '^(Write|Edit|MultiEdit)$',
-        hooks: [handler('post-edit', 5000), gateHook('reset-edit-gates', 2000)],
+        hooks: [handler('post-edit', 10), gateHook('reset-edit-gates', 10)],
       },
-      { matcher: '^Agent$',                       hooks: [handler('post-task', 5000)] },
-      { matcher: '^TaskCreate$',                  hooks: [gateCjs('record-task-created', 2000)] },
+      { matcher: '^Agent$',                       hooks: [handler('post-task', 10)] },
+      { matcher: '^TaskCreate$',                  hooks: [gateCjs('record-task-created', 10)] },
       {
         // #1132 — check-bash-memory moved to PreToolUse (above).
         // #1171 — widened to cover `PowerShell` tool.
         matcher: '^(Bash|PowerShell)$',
-        hooks: [gateHook('record-test-run', 2000), gateHook('record-bash-swarm-init', 2000)],
+        hooks: [gateHook('record-test-run', 10), gateHook('record-bash-swarm-init', 10)],
       },
-      { matcher: '^Skill$',                       hooks: [gateHook('record-skill-run', 2000), gateHook('record-verify-run', 2000)] },
-      { matcher: '^mcp__moflo__memory_(search|retrieve|list|stats|store)$', hooks: [gateHook('record-memory-searched', 3000)] },
+      { matcher: '^Skill$',                       hooks: [gateHook('record-skill-run', 10), gateHook('record-verify-run', 10)] },
+      { matcher: '^mcp__moflo__memory_(search|retrieve|list|stats|store)$', hooks: [gateHook('record-memory-searched', 10)] },
       // #1331 — no `^TaskUpdate$` block. Removing it here is what makes the
       // removal stick: this reference block is what the session-start launcher
       // regenerates settings.json against, so an entry left here would be
@@ -158,35 +159,39 @@ export function getReferenceHookBlock(): HooksTree {
       // moflo-owned helper basename, so it is dropped rather than preserved).
       // #1332 — record-verify-outcome routes via gateHook (not gateCjs): the
       // TOOL_INPUT_* env vars it reads are built by gate-hook.mjs from stdin.
-      { matcher: '^mcp__moflo__memory_store$',    hooks: [gateCjs('record-learnings-stored', 2000), gateHook('record-verify-outcome', 2000)] },
+      { matcher: '^mcp__moflo__memory_store$',    hooks: [gateCjs('record-learnings-stored', 10), gateHook('record-verify-outcome', 10)] },
       // #952 — wired so /fl -s/--swarm and /fl -h/--hive runs satisfy the
       // check-before-agent gate after the protected MCP init has been called.
-      { matcher: '^mcp__moflo__swarm_init$',      hooks: [gateCjs('record-swarm-init', 2000)] },
-      { matcher: '^mcp__moflo__hive-mind_init$',  hooks: [gateCjs('record-hive-init', 2000)] },
+      { matcher: '^mcp__moflo__swarm_init$',      hooks: [gateCjs('record-swarm-init', 10)] },
+      { matcher: '^mcp__moflo__hive-mind_init$',  hooks: [gateCjs('record-hive-init', 10)] },
     ],
     UserPromptSubmit: [
-      { hooks: [helperHook('prompt-hook.mjs', '', 3000)] },
+      { hooks: [helperHook('prompt-hook.mjs', '', 10)] },
       // #931 — Defensive safety-net hook. State reset only, no emission.
-      { hooks: [gateHook('prompt-state-reset', 3000)] },
+      { hooks: [gateHook('prompt-state-reset', 10)] },
       // #1198 — auto-meditate capture (detect). Default-ON (opt-out in-script).
-      { hooks: [scriptHookSub('meditate-capture.mjs', 'meditate-detect', 3000)] },
+      { hooks: [scriptHookSub('meditate-capture.mjs', 'meditate-detect', 10)] },
     ],
     SubagentStart: [
-      { hooks: [helperHook('subagent-start.cjs', '', 2000)] },
+      { hooks: [helperHook('subagent-start.cjs', '', 10)] },
     ],
     SessionStart: [
       {
-        hooks: [scriptHook('session-start-launcher.mjs', 5000), autoMemory('import', 8000)],
+        hooks: [scriptHook('session-start-launcher.mjs', 300), autoMemory('import', 15)],
       },
     ],
     Stop: [
-      { hooks: [handler('session-end', 5000), autoMemory('sync', 10000), scriptHookSub('session-continuity.mjs', 'capture', 5000), scriptHookSub('meditate-capture.mjs', 'meditate-scrape', 5000)] },
+      { hooks: [autoMemory('sync', 15), scriptHookSub('session-continuity.mjs', 'capture', 10), scriptHookSub('meditate-capture.mjs', 'meditate-scrape', 10)] },
+    ],
+    // Not Stop: that fires after every reply, and session-end kills background work.
+    SessionEnd: [
+      { hooks: [handler('session-end', 30)] },
     ],
     PreCompact: [
-      { hooks: [gateCjs('compact-guidance', 3000)] },
+      { hooks: [gateCjs('compact-guidance', 10)] },
     ],
     Notification: [
-      { hooks: [handler('notification', 3000)] },
+      { hooks: [handler('notification', 10)] },
     ],
   };
 }
@@ -470,7 +475,7 @@ function isMofloOwnedHookEntry(command: string): boolean {
  * adds missing entries — the additive variant only does the latter.
  *
  * #1180 — `report.extra` carries both stale moflo entries AND consumer-owned
- * customisations (e.g. waxstak's `project-analysis-gate.cjs`). The wholesale
+ * customisations (e.g. a consumer's `project-analysis-gate.cjs`). The wholesale
  * path used to drop both; it now distinguishes them via the helper-basename
  * discriminator: any extra command referencing a moflo-shipped helper under
  * `.claude/helpers/` or `.claude/scripts/` is stale moflo and gets dropped;

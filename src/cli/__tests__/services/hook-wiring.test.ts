@@ -257,7 +257,7 @@ describe('rewriteIncorrectHookWiring (#879)', () => {
               {
                 type: 'command',
                 command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs" record-memory-searched',
-                timeout: 3000,
+                timeout: 10,
               },
             ],
           },

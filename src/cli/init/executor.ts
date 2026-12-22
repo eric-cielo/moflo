@@ -29,7 +29,7 @@ import {
 import { generateClaudeMd } from './claudemd-generator.js';
 import { loadShippedScripts } from './shipped-scripts.js';
 import { writeEnvrc } from './envrc-generator.js';
-import { repairHookWiring } from '../services/hook-wiring.js';
+import { HOOK_TIMEOUT_SECONDS, removeLegacyTeamHooks, repairHookWiring, rewriteIncorrectHookWiring } from '../services/hook-wiring.js';
 import { locateMofloRootPath } from '../services/moflo-require.js';
 import { errorDetail } from '../shared/utils/error-detail.js';
 import { readMofloEnv } from '../services/env-compat.js';
@@ -271,9 +271,6 @@ function mergeSettingsForUpgrade(existing: Record<string, unknown>): Record<stri
   // Platform-specific command wrappers
   // Windows: Use PowerShell-compatible commands
   // Mac/Linux: Use bash-compatible commands with 2>/dev/null
-  // NOTE: teammateIdleCmd and taskCompletedCmd were removed.
-  // TeammateIdle/TaskCompleted are not valid Claude Code hook events and caused warnings.
-  // Agent Teams hook config lives in moflo.agentTeams.hooks instead.
 
   // 1. Merge env vars (preserve existing, add new)
   const existingEnv = (existing.env as Record<string, string>) || {};
@@ -316,37 +313,36 @@ function mergeSettingsForUpgrade(existing: Record<string, unknown>): Record<stri
     startGroup.hooks.push({
       type: 'command',
       command: autoMemoryImportCmd,
-      timeout: 6000,
+      timeout: HOOK_TIMEOUT_SECONDS.autoMemory,
       continueOnError: true,
     });
   }
 
-  // Add auto-memory sync to SessionEnd (if not already present)
-  const sessionEndHooks = existingHooks.SessionEnd as Array<{ hooks?: Array<{ command?: string }> }> | undefined;
-  const hasAutoMemorySync = sessionEndHooks?.some(group =>
-    group.hooks?.some(h => h.command?.includes('auto-memory-hook')));
+  // Add auto-memory sync to Stop, where the generator puts it. SessionEnd is
+  // checked too: older upgrades wrote it there, and adding a second would run it twice.
+  type HookGroups = Array<{ hooks?: Array<{ command?: string }> }>;
+  const hasAutoMemorySync = [existingHooks.Stop, existingHooks.SessionEnd].some(groups =>
+    (groups as HookGroups | undefined)?.some(group =>
+      group.hooks?.some(h => h.command?.includes('auto-memory-hook'))));
   if (!hasAutoMemorySync) {
     const endHooks = merged.hooks as Record<string, unknown[]>;
-    if (!endHooks.SessionEnd) {
-      endHooks.SessionEnd = [{ hooks: [] }];
+    if (!endHooks.Stop?.[0]) {
+      endHooks.Stop = [{ hooks: [] }];
     }
-    const endGroup = endHooks.SessionEnd[0] as { hooks: unknown[] };
+    const endGroup = endHooks.Stop[0] as { hooks: unknown[] };
     if (!endGroup.hooks) endGroup.hooks = [];
     // Insert at beginning so sync runs before other cleanup
     endGroup.hooks.unshift({
       type: 'command',
       command: autoMemorySyncCmd,
-      timeout: 8000,
+      timeout: HOOK_TIMEOUT_SECONDS.autoMemory,
       continueOnError: true,
     });
   }
 
-  // NOTE: TeammateIdle and TaskCompleted are NOT valid Claude Code hook events.
-  // They cause warnings when present in settings.json hooks.
-  // Remove them if they exist from a previous init.
-  delete (merged.hooks as Record<string, unknown>).TeammateIdle;
-  delete (merged.hooks as Record<string, unknown>).TaskCompleted;
-  // Their configuration lives in moflo.agentTeams.hooks instead.
+  // Drop only the TeammateIdle / TaskCompleted hooks an early moflo wrote; a
+  // consumer's own hooks on those events are theirs.
+  removeLegacyTeamHooks(merged);
 
   // 3. Fix statusLine config (remove invalid fields, ensure correct format)
   // Claude Code only supports: type, command, padding
@@ -399,6 +395,7 @@ function mergeSettingsForUpgrade(existing: Record<string, unknown>): Record<stri
   delete merged.claudeFlow;
 
   // 5. Repair any missing required hook wirings (same logic doctor --fix uses)
+  rewriteIncorrectHookWiring(merged);
   repairHookWiring(merged);
 
   return merged;
@@ -690,10 +687,8 @@ export async function executeUpgrade(targetDir: string, _upgradeSettings = false
           result.settingsUpdated = [
             'env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS',
             'hooks.SessionStart (auto-memory import)',
-            'hooks.SessionEnd (auto-memory sync)',
-            'hooks.TeammateIdle (removed — not a valid Claude Code hook)',
-            'hooks.TaskCompleted (removed — not a valid Claude Code hook)',
-            'hooks (repaired missing gate wirings)',
+            'hooks.Stop (auto-memory sync)',
+            'hooks (repaired gate wirings, timeouts in seconds, session-end on SessionEnd)',
             'moflo.agentTeams',
             'moflo.memory (learningBridge, memoryGraph, agentScopes)',
             'statusLine',

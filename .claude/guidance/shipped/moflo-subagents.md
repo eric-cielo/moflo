@@ -41,7 +41,7 @@ The full set (git/branch conventions, file organization, build/test discipline, 
 
 ## Step 3: Check for Project-Specific Overrides
 
-Claude Code automatically loads all `.claude/guidance/*.md` files into your context. If the consuming project has its own guidance files (domain rules, entity patterns, tech-stack conventions), they're already available — no need to read them manually.
+**Search the `guidance` namespace for the project's own rules — they are not in your context.** Claude Code does not auto-load `.claude/guidance/*.md`; moflo indexes those files, and `mcp__moflo__memory_search` with `namespace: "guidance"` is how you reach them (domain rules, entity patterns, tech-stack conventions). Only `CLAUDE.md` and `.claude/rules/` load automatically.
 
 **Project-specific guidance always takes precedence over generic MoFlo guidance.**
 

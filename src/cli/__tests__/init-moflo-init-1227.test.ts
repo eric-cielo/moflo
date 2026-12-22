@@ -11,17 +11,18 @@
  *     (no swarm_init / hive-mind_init, no Stop auto-memory-hook, SessionStart
  *     launcher timeout 3000 instead of 5000).
  *
- * The combined effect on Waxstak was 6 silent deletions (2 project gates +
+ * The combined effect on a consumer project was 6 silent deletions (2 project gates +
  * 4 stale moflo entries) + 1 timeout downgrade on every `flo init` run.
  *
  * These tests pin the post-fix invariants by driving the real initMoflo()
- * against a synthesized Waxstak-shape settings.json in a tmp directory.
+ * against a synthesized consumer-shape settings.json in a tmp directory.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, mkdirSync, existsSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { initMoflo } from '../init/moflo-init.js';
+import { HOOK_TIMEOUT_SECONDS } from '../services/hook-wiring.js';
 
 interface Hook { type: string; command: string; timeout: number }
 interface Block { matcher?: string; hooks: Hook[] }
@@ -38,11 +39,11 @@ function findHook(s: SettingsLike, event: string, matcher: string, cmdContains: 
   return undefined;
 }
 
-// The Waxstak-shape consumer settings.json from #1227 — modern moflo commands
+// The consumer-shape consumer settings.json from #1227 — modern moflo commands
 // (post npx-migration) + legacy moflo slots (swarm_init/hive_init in
 // PreToolUse, auto-memory in SessionEnd) + two project-owned gates that
 // existed alongside on disk.
-function waxstakSettings(): SettingsLike {
+function consumerSettings(): SettingsLike {
   return {
     hooks: {
       PreToolUse: [
@@ -82,7 +83,7 @@ function waxstakSettings(): SettingsLike {
   };
 }
 
-describe('moflo-init.generateHooks — #1227 Waxstak repro', () => {
+describe('moflo-init.generateHooks — #1227 consumer repro', () => {
   let tmpRoot: string;
 
   beforeEach(() => {
@@ -95,7 +96,7 @@ describe('moflo-init.generateHooks — #1227 Waxstak repro', () => {
   });
 
   it('preserves user-owned project gates that survive on disk', async () => {
-    writeFileSync(join(tmpRoot, '.claude', 'settings.json'), JSON.stringify(waxstakSettings(), null, 2));
+    writeFileSync(join(tmpRoot, '.claude', 'settings.json'), JSON.stringify(consumerSettings(), null, 2));
 
     await initMoflo({ projectRoot: tmpRoot, minimal: true });
 
@@ -118,7 +119,7 @@ describe('moflo-init.generateHooks — #1227 Waxstak repro', () => {
   });
 
   it('relocates legacy moflo entries (PreToolUse swarm_init → PostToolUse, SessionEnd auto-memory → Stop)', async () => {
-    writeFileSync(join(tmpRoot, '.claude', 'settings.json'), JSON.stringify(waxstakSettings(), null, 2));
+    writeFileSync(join(tmpRoot, '.claude', 'settings.json'), JSON.stringify(consumerSettings(), null, 2));
 
     await initMoflo({ projectRoot: tmpRoot, minimal: true });
 
@@ -145,18 +146,18 @@ describe('moflo-init.generateHooks — #1227 Waxstak repro', () => {
   });
 
   it('does NOT downgrade SessionStart launcher timeout (was 5000 → 3000 in old generateHooks)', async () => {
-    writeFileSync(join(tmpRoot, '.claude', 'settings.json'), JSON.stringify(waxstakSettings(), null, 2));
+    writeFileSync(join(tmpRoot, '.claude', 'settings.json'), JSON.stringify(consumerSettings(), null, 2));
 
     await initMoflo({ projectRoot: tmpRoot, minimal: true });
 
     const after = JSON.parse(readFileSync(join(tmpRoot, '.claude', 'settings.json'), 'utf-8')) as SettingsLike;
     const launcher = findHook(after, 'SessionStart', '', 'session-start-launcher.mjs');
     expect(launcher, 'SessionStart launcher hook must exist').toBeDefined();
-    expect(launcher!.timeout, 'launcher timeout must be canonical 5000, not 3000').toBe(5000);
+    expect(launcher!.timeout, 'launcher timeout must be the canonical one').toBe(HOOK_TIMEOUT_SECONDS.launcher);
   });
 
   it('surfaces deletions in the step detail line (no silent removals)', async () => {
-    writeFileSync(join(tmpRoot, '.claude', 'settings.json'), JSON.stringify(waxstakSettings(), null, 2));
+    writeFileSync(join(tmpRoot, '.claude', 'settings.json'), JSON.stringify(consumerSettings(), null, 2));
 
     const result = await initMoflo({ projectRoot: tmpRoot, minimal: true });
     const settingsStep = result.steps.find(s => s.name === '.claude/settings.json');
@@ -181,12 +182,12 @@ describe('moflo-init.generateHooks — #1227 Waxstak repro', () => {
     // a handful of canonical entries to prove the right block was written.
     expect(findHook(after, 'PostToolUse', '^mcp__moflo__swarm_init$', 'record-swarm-init')).toBeDefined();
     expect(findHook(after, 'Stop', '', 'auto-memory-hook.mjs')).toBeDefined();
-    expect(findHook(after, 'SessionStart', '', 'session-start-launcher.mjs')?.timeout).toBe(5000);
+    expect(findHook(after, 'SessionStart', '', 'session-start-launcher.mjs')?.timeout).toBe(HOOK_TIMEOUT_SECONDS.launcher);
     expect(after.statusLine, 'statusLine must be scaffolded').toBeDefined();
   });
 
   it('is idempotent — second run is a no-op (status skipped)', async () => {
-    writeFileSync(join(tmpRoot, '.claude', 'settings.json'), JSON.stringify(waxstakSettings(), null, 2));
+    writeFileSync(join(tmpRoot, '.claude', 'settings.json'), JSON.stringify(consumerSettings(), null, 2));
 
     await initMoflo({ projectRoot: tmpRoot, minimal: true });
     const result2 = await initMoflo({ projectRoot: tmpRoot, minimal: true });
@@ -199,7 +200,7 @@ describe('moflo-init.generateHooks — #1227 Waxstak repro', () => {
   });
 
   it('respects the moflo.hooks.locked opt-out sentinel', async () => {
-    const locked = waxstakSettings();
+    const locked = consumerSettings();
     locked.moflo = { hooks: { locked: true } };
     writeFileSync(join(tmpRoot, '.claude', 'settings.json'), JSON.stringify(locked, null, 2));
 
