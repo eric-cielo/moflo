@@ -1,4 +1,5 @@
 /** Session start removes files moflo retired, and nothing else on its list. */
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -54,6 +55,15 @@ describe('session start cleanup', () => {
     const listed = upgradeWith([SCRIPT, HELPER, RETIRED], 'auto_update:\n  enabled: true\n  scripts: false\n  helpers: false\n');
     expect([has(SCRIPT), has(HELPER), has(RETIRED)]).toEqual([true, true, false]);
     expect(listed).toEqual(expect.arrayContaining([SCRIPT, HELPER]));
+  });
+
+  it('records a content hash only for files it wrote, never for one the user may have edited', () => {
+    upgradeWith([SCRIPT, HELPER], 'auto_update:\n  enabled: true\n  scripts: true\n  helpers: false\n');
+    const entries = JSON.parse(readFileSync(join(root, '.moflo/installed-files.json'), 'utf-8')) as { path: string; sha256?: string }[];
+    const hashOf = (path: string) => entries.find((e) => e.path === path)?.sha256;
+    expect(hashOf('.claude/scripts/hooks.mjs')).toBe(createHash('sha256').update('// shipped').digest('hex'));
+    expect(entries.map((e) => e.path)).toContain(HELPER);
+    expect(hashOf(HELPER)).toBeUndefined();
   });
 
   it('keeps scripts and helpers when the shipped list cannot be read', () => {

@@ -1038,7 +1038,7 @@ Set `tool_defer: false` if you want all tool schemas available immediately (usef
 
 ### Models
 
-Agents that MoFlo starts use the model you chose in Claude, unless you name another one. `/flo-simplify` is the exception: it sizes the review to the change, so a small diff gets a cheaper reviewer.
+Agents that MoFlo starts use the model you chose in Claude, unless you name another one. There are two exceptions: `/flo-simplify` sizes the review to the change, so a small diff gets a cheaper reviewer, and the independent judge `/verify` uses on larger changes always runs on Sonnet.
 
 MoFlo's own background jobs, such as auto-meditate, use a small fixed model and never touch your session.
 

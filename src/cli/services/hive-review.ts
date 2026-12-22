@@ -21,7 +21,7 @@ const KEEP_REVIEWS_MS = 7 * 24 * 60 * 60 * 1000;
 const SAFE_NAME = /^[\w-]{1,64}$/;
 
 export type ReviewKind = 'findings' | 'choice';
-export const OUTCOMES = ['confirmed', 'disproven', 'unresolved', 'duplicate'] as const;
+export const OUTCOMES = ['confirmed', 'fixed', 'disproven', 'unresolved', 'duplicate'] as const;
 export type Outcome = (typeof OUTCOMES)[number];
 
 export interface Judge {
@@ -147,7 +147,7 @@ function judgePrompt(review: Review, judge: Judge): string {
       '{"choice":"...","reason":"..."}',
     ];
   return [
-    'You are one of several independent judges. Work alone, and change nothing.',
+    `You are ${review.judges.length > 1 ? 'one of several independent judges' : 'an independent judge'}. Work alone, and change nothing.`,
     '',
     review.question,
     '',
@@ -339,11 +339,11 @@ function describe(review: Review, now: number) {
         : has('unresolved') ? 'ask-user'
           : 'pass';
   const next = {
-    fail: 'At least one finding is confirmed. Fix it, then open a new review. Findings still open need proof too.',
+    fail: 'At least one finding is confirmed. Fix it, then record it as "fixed" with the test or command that now passes. If the fix changed more than the finding needed, open a new review. Findings still open need proof too.',
     incomplete: `No result yet from: ${missing.join(', ')}. This is not a pass. ${relaunch}`,
     'needs-proof': 'Prove or disprove each open finding with a test or command, then record it with action "resolve".',
     'ask-user': 'Some findings could not be proven either way. Show them to the user and let them decide.',
-    pass: 'Every judge answered, and every finding was disproven.',
+    pass: 'Every judge answered, and every finding was disproven or fixed.',
   }[verdict];
   return {
     ...base,
@@ -381,8 +381,13 @@ export function resolveFinding(root: string, reviewId: unknown, input: ResolveIn
   if (!evidence) throw new Error('evidence is required: what you ran and what it showed, or why two findings are the same');
 
   const confirmedCopy = review.findings.find((f) => f.duplicateOf === finding.id && f.wasConfirmed);
-  if (confirmedCopy && outcome !== 'confirmed') {
+  if (confirmedCopy && outcome !== 'confirmed' && outcome !== 'fixed') {
     throw new Error(`${confirmedCopy.id} was confirmed before it was merged into ${finding.id}. Resolve ${confirmedCopy.id} on its own first`);
+  }
+
+  // Otherwise an unproven finding could be closed without anyone checking it.
+  if (outcome === 'fixed' && finding.outcome !== 'confirmed' && finding.outcome !== 'fixed') {
+    throw new Error(`${finding.id} is ${finding.outcome}. Only a confirmed finding can be marked fixed`);
   }
 
   if (outcome === 'duplicate') {
@@ -390,14 +395,15 @@ export function resolveFinding(root: string, reviewId: unknown, input: ResolveIn
     if (!original || original === finding || original.outcome === 'duplicate') {
       throw new Error('duplicateOf must name another finding that is not itself a duplicate');
     }
-    if (finding.outcome === 'confirmed' && original.outcome !== 'confirmed') {
-      throw new Error(`${finding.id} is confirmed, so it cannot be merged into ${original.id}, which is ${original.outcome}`);
+    const proven = finding.outcome === 'confirmed' || finding.outcome === 'fixed';
+    if (proven && original.outcome !== 'confirmed' && original.outcome !== finding.outcome) {
+      throw new Error(`${finding.id} is ${finding.outcome}, so it cannot be merged into ${original.id}, which is ${original.outcome}`);
     }
     if (review.findings.some((f) => f.duplicateOf === finding.id)) {
       throw new Error(`Other findings are duplicates of ${finding.id}, so it must stay`);
     }
     finding.duplicateOf = original.id;
-    finding.wasConfirmed ||= finding.outcome === 'confirmed';
+    finding.wasConfirmed ||= proven;
   } else {
     delete finding.duplicateOf;
     delete finding.wasConfirmed;

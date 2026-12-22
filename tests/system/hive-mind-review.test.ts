@@ -88,6 +88,45 @@ describe('hive-mind_review: findings', () => {
     expect((await status(reviewId)).verdict).toBe('pass');
   });
 
+  it('passes once a confirmed finding is fixed, and only a confirmed one can be', async () => {
+    const { reviewId } = await open({ judges: [{ job: 'independent', instructions: 'Find every problem.' }] });
+    judge('a1', reviewId, 'independent', { findings: [bug, { ...bug, title: 'Another' }] });
+    const resolve = (findingId: string, outcome: string, extra = {}) =>
+      review({ action: 'resolve', reviewId, findingId, outcome, evidence: 'ran the test', ...extra });
+
+    expect((await resolve('F1', 'fixed')).error).toMatch(/F1 is open. Only a confirmed finding can be marked fixed/);
+    expect((await resolve('F2', 'disproven')).verdict).toBe('needs-proof');
+    expect((await resolve('F2', 'fixed')).error).toMatch(/F2 is disproven/);
+
+    expect((await resolve('F1', 'confirmed')).verdict).toBe('fail');
+    expect((await resolve('F1', 'fixed', { evidence: '' })).error).toMatch(/evidence is required/);
+    expect(await resolve('F1', 'fixed')).toMatchObject({ verdict: 'pass', findings: [{ id: 'F1', outcome: 'fixed' }, {}] });
+  });
+
+  it('can mark a finding fixed when a confirmed copy was merged into it', async () => {
+    const { reviewId } = await open({ judges: [{ job: 'independent', instructions: 'Find every problem.' }] });
+    judge('a1', reviewId, 'independent', { findings: [bug, bug] });
+    const resolve = (findingId: string, outcome: string, extra = {}) =>
+      review({ action: 'resolve', reviewId, findingId, outcome, evidence: 'ran the test', ...extra });
+    await resolve('F1', 'confirmed');
+    await resolve('F2', 'confirmed');
+    await resolve('F2', 'duplicate', { duplicateOf: 'F1' });
+    expect((await resolve('F1', 'fixed')).verdict).toBe('pass');
+  });
+
+  it('does not let a fixed finding vanish into one that was never proven', async () => {
+    const { reviewId } = await open({ judges: [{ job: 'independent', instructions: 'Find every problem.' }] });
+    judge('a1', reviewId, 'independent', { findings: [bug, bug] });
+    const resolve = (findingId: string, outcome: string, extra = {}) =>
+      review({ action: 'resolve', reviewId, findingId, outcome, evidence: 'ran the test', ...extra });
+    await resolve('F2', 'confirmed');
+    await resolve('F2', 'fixed');
+    expect((await resolve('F2', 'duplicate', { duplicateOf: 'F1' })).error).toMatch(/F2 is fixed, so it cannot be merged into F1, which is open/);
+    await resolve('F1', 'confirmed');
+    await resolve('F2', 'duplicate', { duplicateOf: 'F1' });
+    expect((await resolve('F1', 'disproven')).error).toMatch(/F2 was confirmed before it was merged/);
+  });
+
   it('needs an answer from every judge when there are more than three', async () => {
     const jobs = ['requirements', 'edge-cases', 'disprove', 'security', 'performance'];
     const { reviewId, judges } = await open({ judges: jobs.map((job) => ({ job, instructions: `Judge ${job}.` })) });

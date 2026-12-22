@@ -257,7 +257,7 @@ describe('bin/session-start-launcher.mjs — manifest v2 size-aware drift (#854)
     // unchanged file as removed).
     expect(src).toMatch(/function\s+recordManifestEntry\s*\(/);
     const launcher = readFileSync(pathResolve(__dirname, '../../bin/session-start-launcher.mjs'), 'utf-8');
-    expect(launcher).toMatch(/onSuccess:\s*\([^)]*\)\s*=>\s*recordManifestEntry/);
+    expect(launcher).toMatch(/onSuccess:\s*\([^)]*\)\s*=>\s*recordWrittenFile/);
     // No more bare path push (was a #854 regression vector).
     expect(launcher).not.toMatch(/currentManifest\.push\(\s*manifestKey\s*\)/);
   });
