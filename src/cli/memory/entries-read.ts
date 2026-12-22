@@ -15,6 +15,7 @@ import { memoryDbPath } from '../services/moflo-paths.js';
 import { openDaemonDatabase } from './daemon-backend.js';
 import { ensureSchemaColumns } from './schema.js';
 import { generateEmbedding } from './embedding-model.js';
+import { preview } from './search-index.js';
 import { searchHNSWIndex } from './hnsw-singleton.js';
 import { getBridge } from './bridge-loader.js';
 import { tryDaemonGet, tryDaemonSearch, tryDaemonList } from './daemon-write-client.js';
@@ -23,8 +24,8 @@ import { cosineSim, logRoutingFault } from './entries-shared.js';
 import { resolveStateRoot } from '../services/project-root.js';
 
 /**
- * Search entries via node:sqlite with vector similarity.
- * Uses HNSW approximate-nearest-neighbor (ANN) index for search when available.
+ * Search entries by meaning and by words: through the daemon, else this process's
+ * bridge. The scan further down runs only when the bridge cannot load.
  */
 export async function searchEntries(options: {
   query: string;
@@ -43,6 +44,8 @@ export async function searchEntries(options: {
     metadata?: string;
   }[];
   searchTime: number;
+  /** Entries read from the database for this search. Absent from an older daemon. */
+  rowsRead?: number;
   error?: string;
 }> {
   // #1058 — read-side routing preamble. When a daemon is reachable AND we're
@@ -68,6 +71,7 @@ export async function searchEntries(options: {
           success: true,
           results: routed.data.results,
           searchTime: routed.data.searchTime ?? 0,
+          rowsRead: routed.data.rowsRead,
         };
       }
       // #1101 — daemon rejected query (4xx); propagate instead of falling back.
@@ -163,6 +167,7 @@ export async function searchEntries(options: {
 
     const results: { id: string; key: string; content: string; score: number; namespace: string; metadata?: string }[] = [];
 
+    const rowsRead = entries[0]?.values.length ?? 0;
     if (entries[0]?.values) {
       for (const row of entries[0].values) {
         const [id, key, ns, content, metadataJson, embeddingJson] = row as [
@@ -191,7 +196,7 @@ export async function searchEntries(options: {
           results.push({
             id: id.substring(0, 12),
             key: key || id.substring(0, 15),
-            content: (content || '').substring(0, 60) + ((content || '').length > 60 ? '...' : ''),
+            content: preview(content || ''),
             score,
             namespace: ns || 'default',
             metadata: metadataJson || undefined
@@ -229,7 +234,8 @@ export async function searchEntries(options: {
     return {
       success: true,
       results: results.slice(0, limit),
-      searchTime: Date.now() - startTime
+      searchTime: Date.now() - startTime,
+      rowsRead,
     };
   } catch (error) {
     return {

@@ -1615,7 +1615,7 @@ async function writeCapabilitiesDoc(
 MoFlo V4 is a domain-driven design architecture for multi-agent AI coordination with:
 
 - **15-Agent Swarm Coordination** with hierarchical and mesh topologies
-- **HNSW Vector Search** - approximate-nearest-neighbor (ANN) pattern retrieval
+- **Memory Search** - by meaning and words
 - **SONA Neural Learning** - Self-optimizing with <0.05ms adaptation
 - **Independent Reviews** - Several agents judge the same work, and each finding is proven or disproven
 - **MCP Server Integration** - Model Context Protocol support
@@ -1699,7 +1699,7 @@ npx moflo swarm monitor
 | \`init\` | 4 | Project initialization |
 | \`agent\` | 8 | Agent lifecycle management |
 | \`swarm\` | 6 | Multi-agent coordination |
-| \`memory\` | 11 | AgentDB with HNSW search |
+| \`memory\` | 11 | Search by meaning and words |
 | \`mcp\` | 9 | MCP server management |
 | \`task\` | 6 | Task assignment |
 | \`session\` | 7 | Session persistence |
@@ -1802,13 +1802,13 @@ npx moflo doctor --fix
 
 ### MoVector Intelligence System
 - **SONA**: Self-Optimizing Neural Architecture (<0.05ms)
-- **HNSW**: approximate-nearest-neighbor (ANN) search
+- **Memory search**: by meaning and words
 - **EWC++**: Prevents catastrophic forgetting
 - **Flash Attention**: memory-efficient attention
 - **Int8 Quantization**: compressed 8-bit weight storage
 
 ### 4-Step Intelligence Pipeline
-1. **RETRIEVE** - HNSW pattern search
+1. **RETRIEVE** - pattern search
 2. **JUDGE** - Success/failure verdicts
 3. **DISTILL** - LoRA learning extraction
 4. **CONSOLIDATE** - EWC++ preservation
@@ -1889,7 +1889,7 @@ npx moflo hive-mind consensus --action propose --value "task"
 
 | Metric | Target | Status |
 |--------|--------|--------|
-| HNSW Search | ANN (sub-linear scaling) | ✅ Implemented |
+| Memory Search | In-memory index | ✅ Implemented |
 | Memory Reduction | Int8 quantized | ✅ Implemented |
 | SONA Integration | Pattern learning | ✅ Implemented |
 | Flash Attention | memory-efficient | 🔄 In Progress |

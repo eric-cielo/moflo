@@ -617,7 +617,7 @@ export function hnswIndexLabel(performance: {
   hnswEnabled: boolean;
   hnswSource?: 'process' | 'sidecar' | 'none';
 }): string {
-  if (!performance.hnswEnabled) return 'Not built (search falls back to scan)';
+  if (!performance.hnswEnabled) return 'Not built (search does not need it)';
   return performance.hnswSource === 'sidecar' ? 'Active (on-disk sidecar)' : 'Active';
 }
 

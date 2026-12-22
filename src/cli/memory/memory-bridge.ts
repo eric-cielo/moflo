@@ -19,6 +19,7 @@ import {
   searchCandidateCap,
   withDb,
 } from './bridge-core.js';
+import { preview } from './search-index.js';
 import {
   bridgeSearchEntries,
   bridgeStoreEntry,
@@ -172,7 +173,7 @@ export async function bridgeSearchHNSW(
             // The substring is a fallback id-prefix when key is missing —
             // applying it to the full expression truncates valid keys (#845).
             key: row.key ? String(row.key) : String(row.id).substring(0, 15),
-            content: content.substring(0, 60) + (content.length > 60 ? '...' : ''),
+            content: preview(content),
             score,
             namespace: String(row.namespace || 'default'),
           });

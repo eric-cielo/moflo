@@ -63,9 +63,9 @@ describe('memory_search — cosmetic trims (#1053 S6)', () => {
     expect(result).not.toHaveProperty('searchTime');
   });
 
-  it('retains backend field (doctor dependency)', async () => {
+  it('retains backend field', async () => {
     const tool = await getSearchTool();
     const result = await tool.handler({ query: 'q' }) as { backend: string };
-    expect(result.backend).toBe('node:sqlite + HNSW');
+    expect(result.backend).toBe('node:sqlite + in-memory index');
   });
 });

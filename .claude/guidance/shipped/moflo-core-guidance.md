@@ -113,7 +113,7 @@ Moflo ships its own guidance files inside the package. When installed as a depen
 - **Strategy:** specialized (clear roles)
 - **Consensus:** raft
 - **Memory:** hybrid
-- **HNSW:** Enabled
+- **Memory search:** by meaning and words, from memory
 - **Neural:** Enabled
 
 For the full `moflo.yaml` schema, gate toggles, and sandbox config, see `.claude/guidance/moflo-yaml-reference.md`. For the catalog of commands, agents, hooks, and consensus topologies these defaults shape, see `.claude/guidance/moflo-cli-reference.md`.

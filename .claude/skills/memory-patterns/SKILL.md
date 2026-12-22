@@ -1,11 +1,11 @@
 ---
 name: "memory-patterns"
-description: "Persistent memory patterns for moflo agents — session memory, long-term knowledge, pattern learning, and cross-session context via moflo's node:sqlite + HNSW vector store. Use when building stateful agents or assistants that need to remember across runs."
+description: "Persistent memory patterns for moflo agents — session memory, long-term knowledge, pattern learning, and cross-session context via moflo's node:sqlite memory store. Use when building stateful agents or assistants that need to remember across runs."
 ---
 
 # MoFlo Memory Patterns
 
-Persistent, semantically-searchable memory for moflo-enabled projects. Backed by `.moflo/moflo.db` (node:sqlite + HNSW vector index) and exposed through MCP tools.
+Persistent, semantically-searchable memory for moflo-enabled projects. Backed by `.moflo/moflo.db` (node:sqlite, searched through an index kept in memory) and exposed through MCP tools.
 
 ## Core API
 
@@ -13,7 +13,7 @@ Three things to know:
 
 1. **MCP tools** — call from Claude Code sessions:
    - `mcp__moflo__memory_store { key, value, namespace?, tags?, ttl?, upsert? }`
-   - `mcp__moflo__memory_search { query, namespace?, limit?, threshold? }` — semantic, HNSW-backed
+   - `mcp__moflo__memory_search { query, namespace?, limit?, threshold? }` — by meaning and by words
    - `mcp__moflo__memory_retrieve { key, namespace? }` — exact key lookup
    - `mcp__moflo__memory_list { namespace?, limit? }`
    - `mcp__moflo__memory_delete { key, namespace? }`
@@ -113,7 +113,7 @@ async function beforeTask(description: string) {
 }
 ```
 
-This is the same fan-out the `/flo` spell does — cheap (HNSW, parallel) and replaces a lot of exploratory Glob/Grep.
+This is the same fan-out the `/flo` spell does — cheap, and replaces a lot of exploratory Glob/Grep.
 
 ## Anti-Patterns
 
@@ -125,9 +125,9 @@ This is the same fan-out the `/flo` spell does — cheap (HNSW, parallel) and re
 ## Persistence & Indexing
 
 - File: `.moflo/moflo.db` at project root (node:sqlite, Node 22+ built-in).
-- Embeddings: built by cli's embeddings module; indexed with HNSW from `src/cli/memory/`.
-- Cold-start cost: ~5 seconds to initialize HNSW. Tests should share a single instance (`beforeAll`, not `beforeEach`).
-- Namespace isolation: each namespace is a logical partition, but the HNSW index spans the table. Query time scales with `limit` and `threshold`, not total row count.
+- Embeddings: built by cli's embeddings module; searched from `src/cli/memory/search-index.ts`.
+- Cold-start cost: the first search in a process loads the embedding model and the index. Tests should share a single instance (`beforeAll`, not `beforeEach`).
+- Namespace isolation: each namespace has its own index. Query time scales with the number of entries in the namespaces you search.
 
 ## See Also
 

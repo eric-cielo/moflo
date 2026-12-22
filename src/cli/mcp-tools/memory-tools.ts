@@ -1,9 +1,9 @@
 /**
- * Memory MCP Tools for CLI — node:sqlite + HNSW backend
+ * Memory MCP Tools for CLI — node:sqlite backend
  *
  * Backed by Node's built-in `node:sqlite` engine (Phase 4 #1083 flipped the
- * default; Phase 5 #1084 deleted the prior sql.js path) plus an HNSW vector
- * index for semantic search. Auto-migrates legacy JSON stores on first use.
+ * default; Phase 5 #1084 deleted the prior sql.js path) plus an
+ * in-memory search index. Auto-migrates legacy JSON stores on first use.
  *
  * @module v3/cli/mcp-tools/memory-tools
  */
@@ -13,6 +13,7 @@ import { join, resolve } from 'path';
 import type { MCPTool } from './types.js';
 import { GateService } from '../services/spell-gate.js';
 import { BACKEND_LABEL } from '../memory/database-provider.js';
+import { preview } from '../memory/search-index.js';
 
 // Legacy JSON store interface (for migration)
 interface LegacyMemoryEntry {
@@ -74,6 +75,9 @@ function notifyMemoryGate(): void {
 const MAX_KEY_LENGTH = 1024;
 const MAX_VALUE_SIZE = 1024 * 1024; // 1MB
 const MAX_QUERY_LENGTH = 4096;
+
+const FULL_PREVIEW_HITS = 3;
+const SHORT_PREVIEW_CHARS = 160;
 
 /**
  * RAG navigation surface for chunked guidance entries (#1053).
@@ -382,7 +386,7 @@ export async function ensureInitialized(): Promise<void> {
 export const memoryTools: MCPTool[] = [
   {
     name: 'memory_store',
-    description: 'Store a value in memory with vector embedding for semantic search (node:sqlite + HNSW backend). Upserts by default — pass upsert:false to fail on duplicate keys. Optional `metadata` lets chunk-row producers set the navigation fields (parentDoc, prevChunk, nextChunk, siblings, …) that `memory_get_neighbors` reads.',
+    description: 'Store a value in memory with vector embedding for semantic search (node:sqlite backend). Upserts by default — pass upsert:false to fail on duplicate keys. Optional `metadata` lets chunk-row producers set the navigation fields (parentDoc, prevChunk, nextChunk, siblings, …) that `memory_get_neighbors` reads.',
     category: 'memory',
     inputSchema: {
       type: 'object',
@@ -505,14 +509,15 @@ export const memoryTools: MCPTool[] = [
   },
   {
     name: 'memory_search',
-    description: 'Semantic vector search using HNSW approximate-nearest-neighbor (ANN) index. On chunk hits (non-null `navigation`) you MUST get adjacent context via chunk traversal, never a full-doc `Read`: prefer `expand: "neighbors"` in THIS call (cheapest — inlines prev/next), else `memory_get_neighbors`. Bulk `memory_retrieve` per hit is a protocol violation. See `.claude/guidance/moflo-memory-protocol.md`.',
+    description: 'Search memory by meaning and by words. To cover several namespaces, pass `namespaces` in ONE call. The three best hits carry up to 700 characters, the rest 160; `memory_retrieve` gives a full entry. On chunk hits (non-null `navigation`) you MUST get adjacent context via chunk traversal, never a full-doc `Read`: prefer `expand: "neighbors"` in THIS call (cheapest — inlines prev/next), else `memory_get_neighbors`. Bulk `memory_retrieve` per hit is a protocol violation. See `.claude/guidance/moflo-memory-protocol.md`.',
     category: 'memory',
     inputSchema: {
       type: 'object',
       properties: {
         query: { type: 'string', description: 'Search query (semantic similarity)' },
         namespace: { type: 'string', description: 'Namespace to search (default: all namespaces)' },
-        limit: { type: 'number', description: 'Maximum results (default: 8). Multiple representations of the same source (a file indexed in both code-map and patterns, a test surfaced as both file and test-file) are collapsed to one before this cap, so every slot is a distinct source.' },
+        namespaces: { type: 'array', items: { type: 'string' }, description: 'Several namespaces to search at once, instead of `namespace`. Each gets its own share of the results, so a large one cannot crowd out the others.' },
+        limit: { type: 'number', description: 'Maximum results (default: 8), or per namespace with `namespaces` (default: 5). Multiple representations of the same source (a file indexed in both code-map and patterns, a test surfaced as both file and test-file) are collapsed to one before this cap, so every slot is a distinct source.' },
         threshold: { type: 'number', description: 'Minimum similarity threshold 0-1 (default: 0.5)' },
         expand: {
           type: 'string',
@@ -527,11 +532,14 @@ export const memoryTools: MCPTool[] = [
       const { searchEntries, getEntry } = await getMemoryFunctions();
 
       const query = input.query as string;
-      const namespace = (input.namespace as string) || 'all';
+      const several = Array.isArray(input.namespaces)
+        ? [...new Set(input.namespaces.filter((n): n is string => typeof n === 'string' && n.length > 0))]
+        : [];
+      const namespaces = several.length > 0 ? several : [(input.namespace as string) || 'all'];
       // #1053 S6: injected-token bar. Each returned hit is injected verbatim,
       // so keep the cap tight — but #1262 dedup (below) makes every one of these
       // slots a DISTINCT source rather than 8 slots holding ~5 uniques + dupes.
-      const limit = (input.limit as number) || 8;
+      const limit = (input.limit as number) || (namespaces.length > 1 ? 5 : 8);
       // Falsiness check would coerce a caller-supplied 0 to default and silently
       // filter low-similarity matches; use a typeof guard so explicit zero
       // means "no threshold" (#837).
@@ -539,23 +547,21 @@ export const memoryTools: MCPTool[] = [
       // #1262 lever #3: opt-in single-call neighbor expansion.
       const wantExpand = input.expand === 'neighbors' || input.expand === true;
       // #1262 lever #1: over-fetch so dedup-by-source can still return a FULL
-      // `limit` distinct sources. Local HNSW makes the extra hits free (they're
-      // just not injected); 3x headroom clears the ~40% duplication observed in
+      // `limit` distinct sources. The extra hits are free (they're just not
+      // injected); 3x headroom clears the ~40% duplication observed in
       // dogfooding. Capped so an explicit large limit can't blow up the fetch.
       const overscan = Math.min(limit * 3, 50);
 
       validateMemoryInput(undefined, undefined, query);
 
       try {
-        const result = await searchEntries({
-          query,
-          namespace,
-          limit: overscan,
-          threshold,
-        });
+        const searches = await Promise.all(
+          namespaces.map(namespace => searchEntries({ query, namespace, limit: overscan, threshold })),
+        );
+        const failed = searches.find(r => !r.success);
+        if (failed && searches.every(r => !r.success)) throw new Error(failed.error ?? 'Search failed');
 
-        // Parse JSON values in results
-        const mapped: SearchHit[] = result.results.map(r => {
+        const toHit = (r: (typeof searches)[number]['results'][number]): SearchHit => {
           let value: unknown = r.content;
           try {
             value = JSON.parse(r.content);
@@ -577,20 +583,37 @@ export const memoryTools: MCPTool[] = [
             similarity: Math.round(r.score * 100) / 100,
             navigation,
           };
-        });
+        };
 
         // #1262 lever #1: collapse duplicate representations of the same source,
         // keeping the highest-scoring one (results arrive score-desc), then trim
         // to `limit`. Net effect vs. the old code: `limit` DISTINCT sources
         // instead of `limit` slots that were often ~40% near-duplicates.
-        const seenSources = new Set<string>();
         const results: SearchHit[] = [];
-        for (const hit of mapped) {
-          const id = sourceIdOf(hit.key);
-          if (seenSources.has(id)) continue;
-          seenSources.add(id);
-          results.push(hit);
-          if (results.length >= limit) break;
+        const slotOf = new Map<string, number>();
+        for (const search of searches) {
+          let taken = 0;
+          for (const raw of search.results) {
+            if (taken >= limit) break;
+            const hit = toHit(raw);
+            const id = sourceIdOf(raw.key);
+            const slot = slotOf.get(id);
+            if (slot === undefined) {
+              slotOf.set(id, results.push(hit) - 1);
+              taken++;
+            } else if (hit.similarity > results[slot].similarity) {
+              // Another namespace holds a better copy of the same source.
+              results[slot] = hit;
+            }
+          }
+        }
+
+        results.sort((a, b) => b.similarity - a.similarity);
+
+        // Enough text to act on the best hits without a second call, and a glimpse of
+        // the rest. Every character here is read by the model.
+        for (const hit of results.slice(FULL_PREVIEW_HITS)) {
+          if (typeof hit.value === 'string') hit.value = preview(hit.value, SHORT_PREVIEW_CHARS);
         }
 
         // #1262 lever #3: when asked, fetch each chunk hit's prev/next content
@@ -640,6 +663,7 @@ export const memoryTools: MCPTool[] = [
           results,
           total: results.length,
           ...(nextStep ? { nextStep } : {}),
+          ...(failed ? { error: `Part of the search failed: ${failed.error ?? 'unknown error'}` } : {}),
           backend: BACKEND_LABEL,
         };
       } catch (error) {

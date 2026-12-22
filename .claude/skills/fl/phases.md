@@ -55,12 +55,13 @@ Look for the `## Acceptance Criteria` heading in the body.
 ### 1.3 Search memory first
 Search memory before reading guidance docs or scanning files. Memory often has the file paths, context, and patterns you need.
 
+Use the one-call search in `SKILL.md` Step 0. Without MCP tools, search the namespaces one at a time:
+
 ```bash
+flo memory search --query "<issue title keywords>" --namespace code-map
 flo memory search --query "<issue title keywords>" --namespace patterns
 flo memory search --query "<domain keywords>" --namespace guidance
 ```
-
-Or via MCP: `mcp__moflo__memory_search`.
 
 ### 1.4 Reach guidance via memory (only if memory was thin)
 If the §1.3 search above (the memory-first step named `SKILL.md` Step 0) returned fewer than three relevant results, widen the query — **still through `mcp__moflo__memory_search` (namespace `guidance`)**, not a direct `Read` of `.claude/guidance/*.md`. Guidance docs are indexed; search returns the relevant chunk, and `mcp__moflo__memory_get_neighbors` traverses adjacent context far more cheaply than reading the whole doc (don't bulk-read `.claude/guidance/moflo-sdd.md` et al.). Angle the query by change type:

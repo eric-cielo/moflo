@@ -65,7 +65,7 @@ CREATE TABLE memory_entries (
 
 | Tool | Use |
 |------|-----|
-| `mcp__moflo__memory_search` | Semantic search (HNSW-accelerated) |
+| `mcp__moflo__memory_search` | Search by meaning and words, from memory |
 | `mcp__moflo__memory_store` | Store/upsert entries |
 | `mcp__moflo__memory_delete` | Delete single entry by key |
 | `mcp__moflo__memory_stats` | Namespace counts and HNSW index status |

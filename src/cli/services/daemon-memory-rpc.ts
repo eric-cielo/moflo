@@ -567,7 +567,7 @@ export async function handleMemorySearch(
       sendJson(res, 500, { error: 'Search failed', message: result.error ?? 'unknown' });
       return;
     }
-    sendJson(res, 200, { ok: true, results: result.results, searchTime: result.searchTime });
+    sendJson(res, 200, { ok: true, results: result.results, searchTime: result.searchTime, rowsRead: result.rowsRead });
   } catch (err) {
     sendJson(res, 500, { error: 'Internal error', message: errorDetail(err) });
   }

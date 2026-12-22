@@ -423,7 +423,7 @@ export class CLI {
     this.output.writeln(this.output.bold('V3 FEATURES:'));
     this.output.printList([
       '15-agent hierarchical mesh coordination',
-      'AgentDB with HNSW approximate-nearest-neighbor (ANN) indexing',
+      'Memory search by meaning and words',
       'Flash Attention (memory-efficient attention)',
       'Unified SwarmCoordinator engine',
       'Event-sourced state management',

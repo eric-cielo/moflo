@@ -14,7 +14,7 @@ moflo's `.moflo/moflo.db` holds three classes of data. Only one is worth sharing
 | **Structural** | `code-map`, guidance chunks | No | Branch-specific; rebuilds cheaply from the indexers |
 | **Ephemeral** | `tasklist`, `hive-mind`, epic state | No | Per-run scratch; meaningless in another install |
 
-**Never *live-share* the entire `moflo.db` between two running daemons.** node:sqlite + WAL stops concurrent writers from losing rows, but each daemon builds its own in-memory HNSW index — a write in install A never updates install B's index, so search silently returns stale results, and structural namespaces churn across branches. For ongoing sync, share ONLY the durable slice.
+**Never *live-share* the entire `moflo.db` between two running daemons.** node:sqlite + WAL stops concurrent writers from losing rows, but `code-map`, `patterns` and `tests` describe one checkout. Two installs on different branches keep overwriting each other's, so search returns files that do not exist in yours. For ongoing sync, share ONLY the durable slice.
 
 > **Not the same thing:** restoring a one-time whole-DB *snapshot* to seed a fresh/empty workspace is safe and fast — each workspace then owns its own copy (no second concurrent daemon, so no index divergence), and the incremental reindex reconciles branch drift. That avoids the cold-start full parse + re-embed and is the right tool when speed-to-ready matters. Use `flo memory backup`/`restore` for it — see "Hydrate a Fresh Workspace from a Snapshot" below. The rule above is specifically about *live concurrent* sharing.
 
@@ -116,7 +116,7 @@ memory:
 | Branch drift | Self-heals on the next incremental reindex |
 | Order vs. durable-slice | Hydrate runs BEFORE the durable-slice sync at session-start — snapshot is the fast one-time seed, durable-slice keeps `learnings` converged afterward |
 
-This is NOT whole-DB *live* sharing: each restored workspace owns its own copy, so there is no second concurrent daemon and no HNSW index divergence.
+This is NOT whole-DB *live* sharing: each restored workspace owns its own copy, so there is no second concurrent daemon and nothing overwrites its entries.
 
 ---
 
@@ -135,7 +135,7 @@ flo doctor -c shared-db
 | **warn** — "points at a full moflo.db" | `durable_path` aliases or is named like a full DB — repoint it at a dedicated store |
 | **warn** — "is a symlink" | The local `moflo.db` is symlinked into a shared location — replace it with a local DB and use `durable_path` |
 
-A foreign-writer warning from the Writers Audit check (`flo doctor -c writers`) means another process is writing the DB outside the daemon's single-writer routing; under node:sqlite + WAL it won't lose rows, but it leaves the daemon's HNSW index stale until it reindexes.
+A foreign-writer warning from the Writers Audit check (`flo doctor -c writers`) means another process is writing the DB outside the daemon's single-writer routing; under node:sqlite + WAL it won't lose rows and search sees the new entries, but that process skips the daemon's checks on what it stores.
 
 ---
 

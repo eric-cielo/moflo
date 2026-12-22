@@ -51,7 +51,7 @@ MoFlo makes deliberate choices so you don't have to:
   - **SONA** (Self-Optimizing Neural Architecture) — learns from task trajectories
   - **MicroLoRA** — fast rank-2 weight adaptations from successful patterns
   - **EWC++** (Elastic Weight Consolidation) — prevents catastrophic forgetting across sessions
-  - **HNSW Vector Search** — fast nearest-neighbor search over your knowledge base
+  - **Fast Memory Search** — by meaning and by words, from an index kept in memory
   - **Trajectory Persistence** — outcomes survive across sessions
   - All local, no GPU, no API keys, no external services.
 - **Memory-first** — Claude must search what it already knows before exploring files. Enforced by hooks, not just instructions.
@@ -763,6 +763,7 @@ flo diagnose --json              # JSON output for CI/automation
 | **MCP Servers** | `moflo` MCP server configured in `.mcp.json` |
 | **Disk Space** | Sufficient free disk space (warns at 80%, fails at 90%) |
 | **TypeScript** | TypeScript compiler available |
+| **Memory Search Index** | A repeated search is answered from memory and does not read the database again |
 | **Semantic Quality** | Semantic search returns relevant, varied results with acceptable similarity scores |
 | **Intelligence** | SONA, ReasoningBank, PatternLearner, LoRA, EWC++, and RL subsystems are loaded |
 | **Spell Engine** | Core spell modules, step commands, loaders, and index are present |
@@ -773,7 +774,7 @@ flo diagnose --json              # JSON output for CI/automation
 | **MCP Spell Integration** | Bridge between MCP tools and spell engine functions correctly |
 | **Hook Execution** | Hook executor is functional and can fire hooks |
 | **Gate Health** | All gate cases, hook bindings, and state file are intact |
-| **MofloDb Bridge** | Memory DB adapter (node:sqlite + HNSW) is wired and routable |
+| **MofloDb Bridge** | Memory DB adapter (node:sqlite) is wired and routable |
 | **Sandbox Tier** | Detects which sandbox backend is available (Docker / bwrap / sandbox-exec / none) |
 
 **Auto-fix mode** (`flo healer --fix`) attempts to repair each failing check automatically:
@@ -885,7 +886,7 @@ These are the backend systems that hooks and commands interact with.
 | System | What It Does | Why It Matters | Enabled OOTB |
 |--------|-------------|----------------|:---:|
 | **Semantic Memory** | SQLite database (Node's built-in `node:sqlite`) storing knowledge entries with 384-dim vector embeddings | Your AI assistant accumulates project knowledge across sessions instead of starting from scratch each time | Yes |
-| **HNSW Vector Search** | Hierarchical Navigable Small World index for fast nearest-neighbor search | Searches across thousands of stored entries return in milliseconds instead of scanning linearly | Yes |
+| **Fast Memory Search** | Compares meaning and words against an index kept in memory | Searches across thousands of stored entries return in milliseconds, without rereading the database | Yes |
 | **Guidance Indexing** | Chunks markdown docs into overlapping segments, embeds each with MiniLM-L6-v2 | Your project documentation becomes searchable by meaning ("how does auth work?") not just keywords | Yes |
 | **Code Map** | Parses source files for exports, classes, functions, types | The AI can answer "where is X defined?" from the index instead of running Glob/Grep | Yes |
 | **Test Indexing** | Maps test files to their source targets based on naming patterns | The AI can answer "what tests cover X?" and identify untested code | Yes |

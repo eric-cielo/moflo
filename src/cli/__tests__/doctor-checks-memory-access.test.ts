@@ -159,30 +159,28 @@ describe('doctor-checks-memory-access', () => {
     expect(hasHive, `expected at least one hive-mind-worker.* detail; got: ${ids.join(', ')}`).toBe(true);
   });
 
-  it('asserts hasEmbedding=true and HNSW backend on a passing run', { timeout: 60_000 }, async () => {
+  it('asserts hasEmbedding=true on a passing run', { timeout: 60_000 }, async () => {
     const result = await checkMemoryAccessFunctional();
     if (result.status === 'warn' && /not built/i.test(result.message)) return;
 
     const storeDetail = (result.details ?? []).find(d => d.id === 'subagent.memory_store');
     expect(storeDetail).toBeDefined();
     if (storeDetail?.status === 'pass') {
-      const observed = storeDetail.observed as { hasEmbedding?: boolean; embeddingDimensions?: number; backend?: string };
+      const observed = storeDetail.observed as { hasEmbedding?: boolean; embeddingDimensions?: number };
       expect(observed.hasEmbedding).toBe(true);
       expect(typeof observed.embeddingDimensions).toBe('number');
       expect(observed.embeddingDimensions).toBeGreaterThan(0);
-      expect(observed.backend).toMatch(/HNSW/);
     }
   });
 
-  it('search detail records the live HNSW backend (catches plain sql.js fallback)', { timeout: 60_000 }, async () => {
+  it('search detail records what the search found', { timeout: 60_000 }, async () => {
     const result = await checkMemoryAccessFunctional();
     if (result.status === 'warn' && /not built/i.test(result.message)) return;
 
     const searchDetail = (result.details ?? []).find(d => d.id === 'subagent.memory_search');
     expect(searchDetail).toBeDefined();
     if (searchDetail?.status === 'pass') {
-      const observed = searchDetail.observed as { backend?: string; total?: number; topKey?: string };
-      expect(observed.backend).toMatch(/HNSW/);
+      const observed = searchDetail.observed as { total?: number; topKey?: string };
       expect(observed.total).toBeGreaterThanOrEqual(1);
       expect(observed.topKey).toMatch(/^doctor-memprobe-subagent-/);
     }
@@ -309,7 +307,7 @@ describe('doctor-checks-memory-access — #1111 HNSW-empty fallback', () => {
             namespace: input.namespace,
             hasEmbedding: true,
             embeddingDimensions: 384,
-            backend: 'node:sqlite + HNSW',
+            backend: 'node:sqlite + in-memory index',
           };
         },
       },
@@ -317,7 +315,7 @@ describe('doctor-checks-memory-access — #1111 HNSW-empty fallback', () => {
         name: 'memory_search',
         // The race: store succeeded, but HNSW has 0 vectors so search
         // returns empty. Matches the production failure mode in #1111.
-        handler: async () => ({ results: [], total: 0, backend: 'node:sqlite + HNSW' }),
+        handler: async () => ({ results: [], total: 0, backend: 'node:sqlite + in-memory index' }),
       },
       {
         name: 'memory_retrieve',
@@ -348,7 +346,7 @@ describe('doctor-checks-memory-access — #1111 HNSW-empty fallback', () => {
     const searchDetail = details.find(d => d.id === 'unit.memory_search');
     expect(searchDetail, 'memory_search subcheck must be recorded').toBeDefined();
     expect(searchDetail!.status, `expected warn, got ${searchDetail!.status}: ${searchDetail!.message}`).toBe('warn');
-    expect(searchDetail!.message).toMatch(/HNSW index not yet populated|pretrain/i);
+    expect(searchDetail!.message).toMatch(/index not yet populated/i);
 
     // search-finds-key must NOT fail when the race has been detected — it
     // would be a redundant fail on the same root cause. Demote to warn.
@@ -414,7 +412,7 @@ describe('doctor-checks-memory-access — #1120 stale-neighbor fallback', () => 
             namespace: input.namespace,
             hasEmbedding: true,
             embeddingDimensions: 384,
-            backend: 'node:sqlite + HNSW',
+            backend: 'node:sqlite + in-memory index',
           };
         },
       },
@@ -431,7 +429,7 @@ describe('doctor-checks-memory-access — #1120 stale-neighbor fallback', () => 
             similarity: 0.3,
           }],
           total: 1,
-          backend: 'node:sqlite + HNSW',
+          backend: 'node:sqlite + in-memory index',
         }),
       },
       {

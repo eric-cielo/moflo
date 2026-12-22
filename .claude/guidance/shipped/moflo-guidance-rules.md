@@ -18,7 +18,7 @@ Claude processes guidance as part of a large context window alongside code, tool
 from a prebuilt index that Glob cannot — one lookup, not a fresh filesystem scan.
 
 ## Bad
-Memory search uses HNSW indexing with domain-aware embeddings that provide much better
+Memory search uses domain-aware embeddings and word matching that provide much better
 results than file-system search tools. Because of this, you should search memory first.
 ```
 

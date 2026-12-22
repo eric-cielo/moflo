@@ -16,6 +16,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { HnswLite } from './hnsw-lite.js';
+import { preview } from './search-index.js';
 import { readHnswSidecarStatus, tryLoadHnswSidecar } from './hnsw-persistence.js';
 import { parseEmbeddingJson } from './controllers/_shared.js';
 import { memoryDbPath } from '../services/moflo-paths.js';
@@ -329,7 +330,7 @@ export async function searchHNSWIndex(
       hits.push({
         id: entry.id.substring(0, 12),
         key: entry.key || entry.id.substring(0, 15),
-        content: entry.content.substring(0, 60) + (entry.content.length > 60 ? '...' : ''),
+        content: preview(entry.content),
         score,
         namespace: entry.namespace,
         metadata: entry.metadata

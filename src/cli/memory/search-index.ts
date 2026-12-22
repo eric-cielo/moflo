@@ -1,0 +1,345 @@
+/**
+ * In-memory index behind memory search.
+ *
+ * Search used to read every row of the store and JSON.parse every embedding on
+ * each call. This keeps the decoded vectors and a keyword index in memory, and
+ * asks SQLite only for what changed since the last search.
+ *
+ * Every vector is compared, not an approximate subset: for the store sizes moflo
+ * sees that takes milliseconds, and the approximate graph missed about half of
+ * the true best matches.
+ *
+ * @module cli/memory/search-index
+ */
+import { execRows, searchCandidateCap } from './bridge-core.js';
+import type { SqlJsLikeDatabase } from './daemon-backend.js';
+
+const K1 = 1.2;
+const B = 0.75;
+/** What a word can score at most, however often it appears. */
+const MAX_WORD_SCORE = K1 + 1;
+/** How much of an entry a search returns; `memory_retrieve` gives the rest. */
+const PREVIEW_CHARS = 700;
+/** Rows fetched per statement; SQLite limits the number of parameters. */
+const FETCH_CHUNK = 400;
+/** Shorter words match only exactly; too many longer ones start with them. */
+const MIN_STEM = 4;
+/** Rebuild once this share of a namespace is removed or replaced rows. */
+const MAX_DEAD_SHARE = 0.25;
+
+const STOPWORDS = new Set(
+  'the an and or of to in on for from with is are be not no when that this it its by as at'.split(' '),
+);
+/** Scripts written without spaces between words. */
+const UNSPACED = '\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}\\p{Script=Thai}\\p{Script=Lao}\\p{Script=Khmer}\\p{Script=Myanmar}';
+const WORD = new RegExp(`[${UNSPACED}]+|(?:(?![${UNSPACED}])[\\p{L}\\p{N}\\p{M}])+`, 'gu');
+const STARTS_UNSPACED = new RegExp(`^[${UNSPACED}]`, 'u');
+
+/**
+ * The words of a text. `whole` keeps names in one piece (`daemonLock` → `daemonlock`),
+ * and `parts` has their pieces (`daemon`, `lock`), so a name is found exactly and by
+ * the words in it. A run without spaces gives its characters and pairs of characters.
+ */
+function split(text: string): { whole: string[]; parts: string[] } {
+  const whole: string[] = [];
+  const parts: string[] = [];
+  for (const [word] of text.normalize('NFC').matchAll(WORD)) {
+    if (STARTS_UNSPACED.test(word)) {
+      const chars = [...word];
+      whole.push(...chars, ...chars.slice(1).map((char, i) => chars[i] + char));
+      continue;
+    }
+    const pieces = word
+      .replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, '$1 $2')
+      .replace(/(\p{Lu})(\p{Lu}\p{Ll})/gu, '$1 $2')
+      .toLowerCase()
+      .split(' ')
+      .filter((piece) => piece.length > 1);
+    if (word.length > 1) whole.push(word.toLowerCase());
+    if (pieces.length > 1) parts.push(...pieces);
+  }
+  return { whole, parts };
+}
+
+export function tokenize(text: string): string[] {
+  const { whole, parts } = split(text);
+  return [...whole, ...parts];
+}
+
+function toUnitVector(json: unknown): Float32Array | null {
+  if (!json) return null;
+  try {
+    const vector = Float32Array.from(JSON.parse(String(json)) as number[]);
+    return normalize(vector);
+  } catch {
+    return null;
+  }
+}
+
+/** Scale to length 1, in place. Null when there is no direction to keep. */
+function normalize(vector: Float32Array): Float32Array | null {
+  let sum = 0;
+  for (const x of vector) sum += x * x;
+  const length = Math.sqrt(sum);
+  if (!(length > 0) || !Number.isFinite(length)) return null;
+  for (let i = 0; i < vector.length; i++) vector[i] /= length;
+  return vector;
+}
+
+interface Doc {
+  id: string;
+  key: string;
+  createdAt: number;
+  /** Changes whenever the row does. */
+  stamp: string;
+  vector: Float32Array | null;
+  words: number;
+}
+
+class NamespaceIndex {
+  docs: Array<Doc | null> = [];
+  position = new Map<string, number>();
+  /** word → [position, count, position, count, …] */
+  postings = new Map<string, number[]>();
+  totalWords = 0;
+
+  get size(): number {
+    return this.position.size;
+  }
+
+  add(doc: Omit<Doc, 'words'>, content: string): void {
+    this.remove(doc.id);
+    const counts = new Map<string, number>();
+    const words = tokenize(`${doc.key} ${content}`);
+    for (const word of words) counts.set(word, (counts.get(word) ?? 0) + 1);
+    const at = this.docs.push({ ...doc, words: words.length }) - 1;
+    this.position.set(doc.id, at);
+    this.totalWords += words.length;
+    for (const [word, count] of counts) {
+      const list = this.postings.get(word);
+      if (list) list.push(at, count);
+      else this.postings.set(word, [at, count]);
+    }
+  }
+
+  remove(id: string): void {
+    const at = this.position.get(id);
+    if (at === undefined) return;
+    this.totalWords -= this.docs[at]!.words;
+    this.docs[at] = null;
+    this.position.delete(id);
+  }
+
+  /**
+   * Where `word` occurs, as [position, count, …]. A longer word that starts with it
+   * counts half: `hook` also finds `hooks`, and `hooks` finds `hook`.
+   */
+  occurrences(word: string): number[] {
+    const exact = this.postings.get(word) ?? [];
+    const stem = word.length > MIN_STEM && word.endsWith('s') ? word.slice(0, -1) : word;
+    if (stem.length < MIN_STEM) return exact;
+    const counts = new Map<number, number>();
+    for (const [other, list] of this.postings) {
+      if (!other.startsWith(stem)) continue;
+      const weight = other === word ? 1 : 0.5;
+      for (let i = 0; i < list.length; i += 2) counts.set(list[i], (counts.get(list[i]) ?? 0) + weight * list[i + 1]);
+    }
+    return [...counts].flat();
+  }
+
+  get mostlyDead(): boolean {
+    return this.docs.length > 100 && 1 - this.size / this.docs.length > MAX_DEAD_SHARE;
+  }
+}
+
+export function preview(content: string, max = PREVIEW_CHARS): string {
+  return content.length > max ? `${content.slice(0, max)}...` : content;
+}
+
+export interface IndexHit {
+  id: string;
+  key: string;
+  namespace: string;
+  score: number;
+  /** Similarity of meaning, 0 to 1. Zero without an embedding. */
+  semantic: number;
+  /** Share of the query's words found, weighted by how rare each one is. */
+  keyword: number;
+}
+
+/** 1 means every query word appears as often as is usual for one entry. */
+function keywordScore(ratio: number): number {
+  return ratio <= 1 ? 0.9 * ratio : 0.9 + (0.1 * (ratio - 1)) / (MAX_WORD_SCORE - 1);
+}
+
+export class MemorySearchIndex {
+  private namespaces = new Map<string, NamespaceIndex>();
+  /** Namespace → database version it was last compared with. */
+  private checked = new Map<string, string>();
+  private connection: SqlJsLikeDatabase | null = null;
+
+  /**
+   * Bring `namespace` (or all of them) up to date and return how many rows had to
+   * be read. Zero when nothing changed.
+   */
+  refresh(db: SqlJsLikeDatabase, namespace: string): number {
+    if (this.connection !== db) {
+      // The version below is only comparable within one connection.
+      this.connection = db;
+      this.checked.clear();
+    }
+    const version = databaseVersion(db);
+    if (this.checked.get(namespace) === version) return 0;
+
+    let names = [namespace];
+    if (namespace === 'all') {
+      names = execRows(db, `SELECT DISTINCT namespace FROM memory_entries WHERE status = 'active'`).map((r) => String(r.namespace));
+      for (const known of this.namespaces.keys()) if (!names.includes(known)) this.namespaces.delete(known);
+    }
+    let rowsRead = 0;
+    for (const name of names) {
+      if (this.checked.get(name) !== version) rowsRead += this.refreshNamespace(db, name);
+      this.checked.set(name, version);
+    }
+    this.checked.set(namespace, version);
+    return rowsRead;
+  }
+
+  /**
+   * Run a write that changes nothing the index holds, such as usage counts, without
+   * making the next search check every entry again.
+   */
+  ignoringOwnWrite(db: SqlJsLikeDatabase, write: () => void): void {
+    const before = databaseVersion(db);
+    write();
+    const after = databaseVersion(db);
+    // Another process wrote at the same moment: let the next search find out what.
+    if (before.split('|')[0] !== after.split('|')[0]) return;
+    for (const [name, version] of this.checked) if (version === before) this.checked.set(name, after);
+  }
+
+  private refreshNamespace(db: SqlJsLikeDatabase, name: string): number {
+    // Newest first, so the newest entries are the ones kept past the cap.
+    const current = execRows(db, `
+      SELECT id, updated_at, octet_length(content) AS c, octet_length(embedding) AS e
+      FROM memory_entries
+      WHERE status = 'active' AND namespace = ?
+      ORDER BY created_at DESC
+      LIMIT ${searchCandidateCap()}
+    `, [name]);
+    let index = this.namespaces.get(name) ?? new NamespaceIndex();
+    if (index.mostlyDead) index = new NamespaceIndex();
+    this.namespaces.set(name, index);
+
+    const stamps = new Map(current.map((r) => [String(r.id), `${r.updated_at}|${r.c}|${r.e}`]));
+    for (const id of [...index.position.keys()]) if (!stamps.has(id)) index.remove(id);
+    const changed = [...stamps].filter(([id, stamp]) => {
+      const at = index.position.get(id);
+      return at === undefined || index.docs[at]!.stamp !== stamp;
+    });
+    for (let i = 0; i < changed.length; i += FETCH_CHUNK) {
+      const chunk = changed.slice(i, i + FETCH_CHUNK).map(([id]) => id);
+      const rows = execRows(db, `
+        SELECT id, key, content, embedding, created_at FROM memory_entries
+        WHERE id IN (${chunk.map(() => '?').join(',')})
+      `, chunk);
+      for (const row of rows) {
+        const id = String(row.id);
+        index.add({
+          id,
+          // Fallback id-prefix when the key is missing (#845).
+          key: row.key ? String(row.key) : id.substring(0, 15),
+          createdAt: Number(row.created_at) || 0,
+          stamp: stamps.get(id)!,
+          vector: toUnitVector(row.embedding),
+        }, String(row.content ?? ''));
+      }
+    }
+    return changed.length;
+  }
+
+  /** How many entries a search of `namespace` compares. */
+  count(namespace: string): number {
+    if (namespace !== 'all') return this.namespaces.get(namespace)?.size ?? 0;
+    return [...this.namespaces.values()].reduce((sum, index) => sum + index.size, 0);
+  }
+
+  /** Entries at or above `threshold`, best first. Call {@link refresh} before it. */
+  search(query: string, queryVector: ArrayLike<number> | null, options: { namespace: string; limit: number; threshold: number }): IndexHit[] {
+    const { namespace, limit, threshold } = options;
+    const scope = namespace === 'all'
+      ? [...this.namespaces]
+      : [...this.namespaces].filter(([name]) => name === namespace);
+    const total = this.count(namespace);
+    if (total === 0) return [];
+    const averageWords = Math.max(1, scope.reduce((sum, [, index]) => sum + index.totalWords, 0) / total);
+    const vector = queryVector ? normalize(Float32Array.from(queryVector)) : null;
+
+    const { whole, parts } = split(query);
+    const words = [...new Set([...whole, ...parts])].filter((word) => !STOPWORDS.has(word));
+    let bestPossible = 0;
+    const found = scope.map(([, index]) => new Float64Array(index.docs.length));
+    for (const word of words) {
+      const lists = scope.map(([, index]) => index.occurrences(word));
+      let inDocs = 0;
+      lists.forEach((list, s) => {
+        for (let i = 0; i < list.length; i += 2) if (scope[s][1].docs[list[i]]) inDocs++;
+      });
+      // A name nobody wrote in one piece says nothing against entries with its parts.
+      if (inDocs === 0 && parts.length > 0 && !parts.includes(word)) continue;
+      const rarity = Math.log((total - inDocs + 0.5) / (inDocs + 0.5) + 1);
+      bestPossible += rarity;
+      lists.forEach((list, s) => {
+        for (let i = 0; i < list.length; i += 2) {
+          const doc = scope[s][1].docs[list[i]];
+          if (!doc) continue;
+          const count = list[i + 1];
+          found[s][list[i]] += rarity * (count * MAX_WORD_SCORE) / (count + K1 * (1 - B + B * (doc.words / averageWords)));
+        }
+      });
+    }
+
+    // Matching a word that most entries contain proves little: enough to be listed, not
+    // enough to look certain. Without the model, words are all there is to go by.
+    const strength = !vector ? 1 : Math.min(1, Math.max(0.5, bestPossible / (0.5 * Math.log(total + 1))));
+
+    const hits: Array<IndexHit & { createdAt: number }> = [];
+    scope.forEach(([name, index], s) => {
+      index.docs.forEach((doc, at) => {
+        if (!doc) return;
+        const keyword = bestPossible > 0 ? strength * keywordScore(found[s][at] / bestPossible) : 0;
+        let semantic = 0;
+        if (vector && doc.vector && doc.vector.length === vector.length) {
+          for (let i = 0; i < vector.length; i++) semantic += vector[i] * doc.vector[i];
+        }
+        // Meaning alone scores as it always has, so an entry sharing no word with the
+        // query is still found. Matching words close the rest of the gap to 1.
+        const base = 0.7 * semantic;
+        const score = vector ? base + (1 - base) * keyword : keyword;
+        if (score >= threshold) hits.push({ id: doc.id, key: doc.key, namespace: name, score, semantic, keyword, createdAt: doc.createdAt });
+      });
+    });
+    hits.sort((a, b) => b.score - a.score || b.createdAt - a.createdAt);
+    return hits.slice(0, limit).map(({ createdAt: _createdAt, ...hit }) => hit);
+  }
+}
+
+/** Changes after any write: `data_version` sees other connections, `total_changes` this one. */
+function databaseVersion(db: SqlJsLikeDatabase): string {
+  const [other] = execRows(db, 'PRAGMA data_version');
+  const [own] = execRows(db, 'SELECT total_changes() AS n');
+  return `${other?.data_version}|${own?.n}`;
+}
+
+const indexByPath = new Map<string, MemorySearchIndex>();
+const indexByConnection = new WeakMap<object, MemorySearchIndex>();
+
+/** The index for one database, kept when the bridge reopens its connection. */
+export function searchIndexFor(db: SqlJsLikeDatabase, dbPath: string): MemorySearchIndex {
+  // Every in-memory database has the same path.
+  const store = dbPath === ':memory:' ? indexByConnection : indexByPath;
+  const key = (dbPath === ':memory:' ? db : dbPath) as never;
+  let index = store.get(key);
+  if (!index) store.set(key, (index = new MemorySearchIndex()));
+  return index;
+}

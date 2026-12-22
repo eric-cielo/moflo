@@ -65,9 +65,17 @@ function benchmark(name: string, fn: () => void, iterations = 10000): BenchmarkR
   // Warmup
   for (let i = 0; i < Math.min(100, iterations / 10); i++) fn();
 
-  const start = performance.now();
-  for (let i = 0; i < iterations; i++) fn();
-  const totalMs = performance.now() - start;
+  // Time it in slices and use the median one, so a pause on a busy machine does not
+  // count as slow code.
+  const slices = 20;
+  const perSlice = Math.max(1, Math.floor(iterations / slices));
+  const times: number[] = [];
+  for (let slice = 0; slice < slices; slice++) {
+    const start = performance.now();
+    for (let i = 0; i < perSlice; i++) fn();
+    times.push(performance.now() - start);
+  }
+  const totalMs = times.sort((a, b) => a - b)[slices / 2] * (iterations / perSlice);
 
   return {
     name,

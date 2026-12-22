@@ -42,11 +42,10 @@ describe('GuidanceProvider', () => {
       expect(context).toContain('Performance Characteristics');
     });
 
-    it('should include HNSW performance targets', async () => {
+    it('should describe memory search', async () => {
       const context = await provider.generateSessionContext();
 
-      expect(context).toContain('HNSW approximate-nearest-neighbor');
-      expect(context).toContain('ANN');
+      expect(context).toContain('Memory search: by meaning and words');
     });
 
     it('should include code quality rules', async () => {

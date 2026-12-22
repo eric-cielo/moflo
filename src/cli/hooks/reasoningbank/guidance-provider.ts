@@ -81,7 +81,7 @@ export class GuidanceProvider {
       '**Priority**: Security-first (CVE-1, CVE-2, CVE-3 remediation)',
       '',
       '**Performance Characteristics**:',
-      '- HNSW approximate-nearest-neighbor (ANN) search: scales sub-linearly as the index grows',
+      '- Memory search: by meaning and words, from an index kept in memory',
       '- Flash Attention: memory-efficient attention',
       '- Memory: Int8 quantized weight storage',
       '',

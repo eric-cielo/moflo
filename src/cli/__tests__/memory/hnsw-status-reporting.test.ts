@@ -170,7 +170,7 @@ describe('HNSW status reporting (#1387)', () => {
 
     it('keeps the scan-fallback warning for a genuinely missing index', () => {
       expect(hnswIndexLabel({ hnswEnabled: false, hnswSource: 'none' }))
-        .toBe('Not built (search falls back to scan)');
+        .toBe('Not built (search does not need it)');
     });
 
     it('falls back to plain Active for a moflo predating the source field', () => {

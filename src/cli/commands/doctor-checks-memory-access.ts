@@ -13,9 +13,8 @@
  * Each probe stores a unique sentinel and asserts that:
  *   - `memory_store` returns success=true with hasEmbedding=true (catches
  *     hash-embedder fallback) and a numeric embeddingDimensions.
- *   - `memory_search(threshold:0)` returns the row at top with backend
- *     including `HNSW` (catches plain sql.js fallback and the #837 regression
- *     where threshold:0 was coerced to 0.3).
+ *   - `memory_search(threshold:0)` returns the row at top (catches the #837
+ *     regression where threshold:0 was coerced to 0.3).
  *   - The returned value's sentinel matches what was stored (catches write
  *     clobber + namespace bleed).
  *
@@ -41,7 +40,7 @@ import {
 import { randomSuffix } from '../shared/utils/id.js';
 
 const MEMORY_ACCESS_CHECK = 'Memory Access Functional';
-const MEMORY_ACCESS_FAIL_FIX = 'Run `flo doctor --json` for per-subcheck details. Common fixes: ensure fastembed installed (memory_store.hasEmbedding=false), explicit threshold:0 honored (#837), or rebuild HNSW index (`flo memory rebuild-index`)';
+const MEMORY_ACCESS_FAIL_FIX = 'Run `flo doctor --json` for per-subcheck details. Common fixes: ensure fastembed installed (memory_store.hasEmbedding=false), explicit threshold:0 honored (#837), or rebuild the index (`flo memory rebuild-index`)';
 
 async function invokeOrThrow(
   tools: ToolHandler[],
@@ -85,7 +84,7 @@ export interface RoundTripContext {
  * caller can clean up. Never throws — assertion failures land in `details`.
  *
  * Exported (under `_` prefix) for the #1111 regression test that simulates
- * the empty-HNSW race with a synthetic `memoryTools` array. Not part of the
+ * the empty-index race with a synthetic `memoryTools` array. Not part of the
  * public doctor surface; use `checkMemoryAccessFunctional` from real callers.
  */
 export async function _runMemoryRoundTripForTest(ctx: RoundTripContext): Promise<{ key: string; namespace: string }> {
@@ -99,11 +98,11 @@ async function runMemoryRoundTrip(ctx: RoundTripContext): Promise<{ key: string;
   const sentinel = `memprobe-${ctx.persona}-${stamp}`;
 
   // 1. memory_store — write must complete with a real embedding (catches
-  // hash-fallback) and an HNSW-backed index (catches plain sql.js fallback).
+  // hash-fallback).
   const storeMeta = {
     id: `${ctx.idPrefix}.memory_store`,
     mcpTool: 'memory_store',
-    expected: 'success=true, hasEmbedding=true, backend includes HNSW',
+    expected: 'success=true, hasEmbedding=true',
   };
   let storeOut: StoreOut | undefined;
   try {
@@ -128,7 +127,7 @@ async function runMemoryRoundTrip(ctx: RoundTripContext): Promise<{ key: string;
   //
   // #1111: when search returns 0 results we do a literal-key fallback via
   // memory_retrieve. On a fresh consumer install pretrain is still computing
-  // embeddings async, so the HNSW index can be empty (`0 vectors indexed`)
+  // embeddings async, so the search index can be empty (`0 vectors indexed`)
   // even when the row IS in the DB. The check tests memory access, not
   // embedding-index readiness — a successful literal retrieve demotes the
   // search fail to a warn so the doctor surfaces the race without misreporting
@@ -136,10 +135,10 @@ async function runMemoryRoundTrip(ctx: RoundTripContext): Promise<{ key: string;
   const searchMeta = {
     id: `${ctx.idPrefix}.memory_search`,
     mcpTool: 'memory_search',
-    expected: 'total>=1 via semantic search, OR row retrievable by key when HNSW is unpopulated',
+    expected: 'total>=1 via semantic search, OR row retrievable by key when the index is unpopulated',
   };
   let searchOut: SearchOut | undefined;
-  let hnswIndexEmpty = false;
+  let indexEmpty = false;
   try {
     searchOut = (await invokeOrThrow(ctx.memoryTools, 'memory_search', {
       query: sentinel,
@@ -152,11 +151,11 @@ async function runMemoryRoundTrip(ctx: RoundTripContext): Promise<{ key: string;
     if (failReason && searchOut?.total === 0) {
       const retrievable = await literalKeyReachable(ctx.memoryTools, key, namespace);
       if (retrievable) {
-        hnswIndexEmpty = true;
+        indexEmpty = true;
         ctx.details.push({
           ...searchMeta, status: 'warn',
           observed: { total: 0, backend: searchOut.backend, literalRetrieve: 'found' },
-          message: 'search returned 0 results despite threshold=0, but row IS reachable by key — HNSW index not yet populated (likely pretrain/embeddings race on fresh install; memory access path works, only the vector index is empty)',
+          message: 'search returned 0 results despite threshold=0, but row IS reachable by key — search index not yet populated (likely pretrain/embeddings race on fresh install; memory access path works, only the vector index is empty)',
         });
       } else {
         pushDetail(ctx.details, searchMeta, searchOut, failReason);
@@ -179,17 +178,17 @@ async function runMemoryRoundTrip(ctx: RoundTripContext): Promise<{ key: string;
   }
 
   // 3. The just-stored row must come back from search so callers can find
-  // what they wrote. memory_search returns a 60-char content snippet, so
+  // what they wrote. memory_search returns a shortened content snippet, so
   // full-value verification belongs in the retrieve subcheck below.
-  // When step 2 already observed the HNSW index as empty, the literal retrieve
+  // When step 2 already observed the search index as empty, the literal retrieve
   // in step 4 covers reachability; mark this subcheck warn instead of double-
   // failing on the same root cause.
-  if (hnswIndexEmpty) {
+  if (indexEmpty) {
     ctx.details.push({
       id: `${ctx.idPrefix}.search-finds-key`, mcpTool: 'memory_search', status: 'warn',
-      observed: { hnswEmpty: true },
+      observed: { indexEmpty: true },
       expected: `result containing key=${key} via semantic search`,
-      message: 'skipped semantic match — HNSW index empty (see memory_search subcheck); literal-key retrieve below covers reachability',
+      message: 'skipped semantic match — search index empty (see memory_search subcheck); literal-key retrieve below covers reachability',
     });
   } else {
     const top = searchOut.results?.find(r => r.key === key);
@@ -202,9 +201,9 @@ async function runMemoryRoundTrip(ctx: RoundTripContext): Promise<{ key: string;
       );
     } else {
       // #1120: search returned results but our just-stored key wasn't among
-      // them. Mirrors the #1111 empty-HNSW fallback for the non-zero case:
+      // them. Mirrors the #1111 empty-index fallback for the non-zero case:
       // if the row IS reachable by literal key, demote to warn — memory
-      // access works, the HNSW index just hasn't propagated the new write
+      // access works, the search index just hasn't propagated the new write
       // yet (stale-neighbor race when healer runs 2+ times in one session
       // against accumulated probe rows). If literal retrieve also fails,
       // surface the original fail unchanged.
@@ -217,7 +216,7 @@ async function runMemoryRoundTrip(ctx: RoundTripContext): Promise<{ key: string;
           status: 'warn',
           observed: { topKeys: searchOut?.results?.map(r => r.key), retrievable: true },
           expected: `result containing key=${key}`,
-          message: `search returned results but our key was not among them (got: ${otherKeys}); row IS reachable by literal retrieve — HNSW stale-neighbor race (newly-written row not yet propagated to the index). Memory access path works.`,
+          message: `search returned results but our key was not among them (got: ${otherKeys}); row IS reachable by literal retrieve — stale-neighbor race (newly-written row not yet propagated to the index). Memory access path works.`,
         });
       } else {
         pushDetail(
@@ -231,7 +230,7 @@ async function runMemoryRoundTrip(ctx: RoundTripContext): Promise<{ key: string;
   }
 
   // 4. memory_retrieve returns the full value (search content is truncated
-  // to a 60-char snippet). Catches write clobber and namespace bleed — we
+  // to a shortened snippet). Catches write clobber and namespace bleed — we
   // get back exactly what we wrote, not someone else's row at the same key.
   const retrieveMeta = {
     id: `${ctx.idPrefix}.retrieve-roundtrip`,
@@ -267,16 +266,14 @@ function assertStore(out: StoreOut | undefined): string | null {
   if (typeof out.embeddingDimensions !== 'number' || out.embeddingDimensions <= 0) {
     return `embeddingDimensions invalid (${out.embeddingDimensions}) — embedder not producing real vectors`;
   }
-  if (!out.backend?.includes('HNSW')) return `backend "${out.backend}" does not include HNSW — index may have fallen back to plain sql.js`;
   return null;
 }
 
 function assertSearch(out: SearchOut | undefined): string | null {
   if (out?.error) return `search returned error: ${out.error}`;
-  if (!out?.backend?.includes('HNSW')) return `backend "${out?.backend}" does not include HNSW`;
-  if (typeof out.total !== 'number') return 'total field missing';
+  if (typeof out?.total !== 'number') return 'total field missing';
   if (out.total === 0 || !out.results || out.results.length === 0) {
-    return 'search returned 0 results despite an explicit threshold=0 — bridge embedder may be unwired (#837) or the row never reached the HNSW index';
+    return 'search returned 0 results despite an explicit threshold=0 — bridge embedder may be unwired (#837) or the row never reached the search index';
   }
   return null;
 }
@@ -301,7 +298,7 @@ async function safeDelete(memoryTools: ToolHandler[], key: string, namespace: st
 
 /**
  * #1111: Probe whether a row is reachable via literal-key lookup. Used to
- * distinguish a real memory-access failure (row missing) from the HNSW-empty
+ * distinguish a real memory-access failure (row missing) from the index-empty
  * race (row written, but vector index not yet populated by pretrain).
  *
  * Best-effort: a thrown handler or missing tool returns false rather than

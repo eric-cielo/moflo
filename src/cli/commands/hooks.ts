@@ -3587,7 +3587,7 @@ export const hooksCommand: Command = {
     output.printList([
       '🧠 ReasoningBank adaptive learning',
       '⚡ Flash Attention (memory-efficient attention)',
-      '🔍 AgentDB integration (HNSW ANN search)'
+      '🔍 Memory search by meaning and words'
     ]);
 
     return { success: true };

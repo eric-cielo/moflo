@@ -1574,7 +1574,7 @@ export const hooksIntelligence: MCPTool = withSyntheticNotice({
           implemented: true,
           indexSize: realStats.memory.indexSize,
           memorySizeBytes: realStats.memory.memorySizeBytes,
-          note: 'HNSW approximate-nearest-neighbor (ANN) vector indexing',
+          note: 'Saved vector index',
         },
         flashAttention: {
           enabled: true,
@@ -1657,7 +1657,7 @@ export const hooksIntelligenceReset: MCPTool = withSyntheticNotice({
 // Pattern store/search hooks - REAL implementation using storeEntry
 export const hooksPatternStore: MCPTool = {
   name: 'hooks_intelligence_pattern-store',
-  description: 'Store pattern in ReasoningBank (HNSW-indexed)',
+  description: 'Store pattern in ReasoningBank',
   inputSchema: {
     type: 'object',
     properties: {
@@ -1725,7 +1725,7 @@ export const hooksPatternStore: MCPTool = {
 
 export const hooksPatternSearch: MCPTool = {
   name: 'hooks_intelligence_pattern-search',
-  description: 'Search patterns using REAL vector search (HNSW when available, brute-force fallback)',
+  description: 'Search patterns by meaning and words',
   inputSchema: {
     type: 'object',
     properties: {
@@ -1790,7 +1790,7 @@ export const hooksPatternSearch: MCPTool = {
             })),
             searchTimeMs: searchResult.searchTime,
             backend: 'real-vector-search',
-            note: 'Results from HNSW/SQLite vector search (BM25 hybrid)',
+            note: 'Results from the in-memory index (meaning and words)',
           };
         }
 

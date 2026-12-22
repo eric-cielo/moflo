@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — memory search is faster and finds more
+
+- **Searches no longer reread the whole database.** The vector index was built and saved, but no search used
+  it: each one read and decoded every entry. Search now keeps an index in memory and reads only what changed.
+- **Names are matched whole and by their parts**, in any case, so `daemon lock` and `daemonlock` find `daemonLock`.
+- **`memory_search` returns enough text to act on**: up to 700 characters for the three best hits and 160 for
+  the rest, instead of 60.
+- **`memory_search` accepts `namespaces`**, to search several in one call. `/fl` uses it, and now also searches
+  `code-map`, which names the files to change.
+- **New healer check, `Memory Search Index`**, runs a search twice and fails if the second reads the database
+  again. The old check only read a fixed label that said "HNSW".
+- **`backend` in memory tool results** is now `node:sqlite + in-memory index`.
+- **`flo performance benchmark`** no longer shows a search speedup it had not measured.
+
 ### Added — an independent check in `/verify`
 
 - **One agent that did not write the change checks it** when `/flo-simplify` rates the change `NORMAL` or

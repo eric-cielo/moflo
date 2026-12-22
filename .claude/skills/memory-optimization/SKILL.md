@@ -9,6 +9,8 @@ When the default moflo memory settings stop being enough — past ~100k entries,
 
 ## HNSW Parameters
 
+These apply to an `HNSWIndex` you create yourself. `mcp__moflo__memory_search` does not use one: it compares every entry, from memory.
+
 HNSW has three knobs. They trade build time, query time, memory, and recall.
 
 ```typescript
@@ -81,7 +83,7 @@ const store = new MofloDbAdapter({
 });
 ```
 
-Cache hits on exact keys bypass HNSW entirely. If your workload is read-heavy and hits a narrow keyspace, this is the cheapest win.
+Cache hits on exact keys bypass the search entirely. If your workload is read-heavy and hits a narrow keyspace, this is the cheapest win.
 
 ## Measuring
 
@@ -102,7 +104,7 @@ const stats = await mcp.memory_stats({});
 
 | Symptom | Likely cause | Fix |
 |---------|--------------|-----|
-| Cold-start of 5s on first search | HNSW loading from disk | Share a single instance via `beforeAll` in tests; keep the adapter resident in long-running processes |
+| Cold-start of 5s on first search | The embedding model and your own `HNSWIndex` loading from disk | Share a single instance via `beforeAll` in tests; keep the adapter resident in long-running processes |
 | Search latency climbs linearly with `limit` | Over-fetching and re-ranking on the hot path | Lower `limit`; raise `threshold` to prune |
 | Inserts slow past ~100k entries | `maxElements` too close to entry count → reallocation | Set `maxElements` to 2× expected corpus |
 | High RSS on a small corpus | Vector dimension mismatch with index | Confirm `dimensions` matches embedder output (OpenAI = 1536, local models vary) |

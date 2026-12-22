@@ -108,7 +108,7 @@ mcp__moflo__memory_store {
 }
 ```
 
-This is the same node:sqlite + HNSW substrate moflo's ReasoningBank draws on — storing the case here is what makes research strategies improve across sessions. A near-duplicate case is debt; update the existing key rather than adding a second.
+This is the same node:sqlite memory moflo's ReasoningBank draws on — storing the case here is what makes research strategies improve across sessions. A near-duplicate case is debt; update the existing key rather than adding a second.
 
 ## Offline / failure handling
 

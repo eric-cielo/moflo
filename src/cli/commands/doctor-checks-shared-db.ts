@@ -79,9 +79,8 @@ export async function checkSharedFullDb(deps?: {
           name: NAME,
           status: 'warn',
           message:
-            `${localDb} is a symlink — sharing one full moflo.db across installs makes each daemon's ` +
-            `in-memory HNSW index diverge, so search returns stale results (node:sqlite+WAL prevents row ` +
-            `loss, not index drift). Keep a local DB and share only the durable slice via memory.durable_path.`,
+            `${localDb} is a symlink — installs that share one full moflo.db overwrite each ` +
+            `other's code-map, patterns and tests entries, so search returns files from another checkout. Keep a local DB and share only the durable slice via memory.durable_path.`,
           fix: 'Replace the symlinked moflo.db with a real local DB, then set memory.durable_path to a dedicated durable-only store.',
         };
       }
@@ -100,7 +99,7 @@ export async function checkSharedFullDb(deps?: {
           status: 'warn',
           message:
             `memory.durable_path (${durableRaw}) points at a full moflo.db — that shares the whole database, ` +
-            `causing HNSW index divergence / stale search across installs. Point it at a dedicated durable-only ` +
+            `so installs overwrite each other's code-map, patterns and tests entries. Point it at a dedicated durable-only ` +
             `store (a file NOT named moflo.db) so only learnings/knowledge travel.`,
           fix: 'Set memory.durable_path to a dedicated file such as <shared>/moflo-learnings.db (not a full moflo.db).',
         };

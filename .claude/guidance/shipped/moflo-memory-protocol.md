@@ -124,6 +124,7 @@ Five rules that turn ceremonial searches into high-signal ones. Each one fixes a
 |------|-----|
 | **Pivot on the symbol.** Include the bare identifier (`BashSafetyHook`, `findProjectRoot`) verbatim in the query | Embedding similarity is much higher on the literal token than on a natural-language paraphrase |
 | **Always specify `namespace`** when you know the answer shape | Cross-namespace results dilute relevance — a `tests` query without namespace pulls noisy `code-map` and `patterns` hits |
+| **Need several namespaces? Pass `namespaces: [...]` in one call** | Each namespace gets its own share of the results, and you save a round trip per namespace |
 | **Read the `similarity` score** | `≥ 0.80` is a confident hit; `0.60–0.79` is tangential; `< 0.60` is noise. Re-query with a sharper symbol/keyword rather than acting on weak hits |
 | **Traverse, don't re-search** | When a chunk hit has `navigation`, use `mcp__moflo__memory_get_neighbors` for adjacent context — one round-trip, no re-embedding cost |
 | **Don't bulk-retrieve search hits** | `memory_retrieve` is for one specific key you already hold. Calling it for every search hit defeats the chunking architecture |
