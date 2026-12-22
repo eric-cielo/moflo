@@ -51,6 +51,16 @@ describe('shouldDaemonAutoStart', () => {
     expect(shouldDaemonAutoStart(root)).toBe(false);
   });
 
+  it('honours moflo.daemon.autoStart, where upgrades move the setting', () => {
+    writeSettings(root, { moflo: { daemon: { autoStart: false } } });
+    expect(shouldDaemonAutoStart(root)).toBe(false);
+  });
+
+  it('still reads the older name when moflo has no daemon settings', () => {
+    writeSettings(root, { moflo: { enabled: true }, claudeFlow: { daemon: { autoStart: false } } });
+    expect(shouldDaemonAutoStart(root)).toBe(false);
+  });
+
   it('returns true on malformed JSON (does not silently disable the daemon)', () => {
     const dir = resolve(root, '.claude');
     mkdirSync(dir, { recursive: true });

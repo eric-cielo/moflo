@@ -143,10 +143,13 @@ export const isolationTests = [
   // launcher-948-retired-prune, install-manifest, …) are deliberately NOT
   // here — they carry none of the subprocess cost and belong in the fast pass.
   'src/cli/__tests__/session-start-launcher-daemon-behind.test.ts',
+  // Asserts operations per second, which halve when other workers share the CPU.
+  'src/cli/__tests__/guidance/benchmark.test.ts',
   'src/cli/__tests__/session-start-launcher-stamp-loop-recovery.test.ts',
   'src/cli/__tests__/bootstrap-sentinel-promotion.test.ts',
   'tests/bin/launcher-854-fixes.test.ts',
   'tests/bin/launcher-928-dogfood-skip.test.ts',
+  'tests/bin/launcher-cleanup-keeps-files.test.ts',
   'tests/bin/launcher-headless-skip.test.ts',
   'tests/bin/launcher-state-leak.test.ts',
   'tests/bin/launcher-visibility.test.ts',

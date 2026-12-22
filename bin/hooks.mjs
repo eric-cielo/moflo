@@ -569,7 +569,7 @@ function touchSpawnStamp() {
 
 // Run daemon start in background (non-blocking) — skip if already running
 function runDaemonStartBackground() {
-  // 1. Honor user opt-out via .claude/settings.json claudeFlow.daemon.autoStart
+  // 1. Honor user opt-out via .claude/settings.json moflo.daemon.autoStart
   if (!shouldDaemonAutoStart(projectRoot)) {
     log('info', 'Daemon autoStart disabled in settings, skipping');
     return;

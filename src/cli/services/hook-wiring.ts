@@ -630,28 +630,35 @@ export const AGENT_TEAMS_NOTICE =
   + 'CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS to "1" under "env" in .claude/settings.local.json';
 
 /**
- * Undo moflo turning on Claude Code's experimental agent teams.
+ * Turn Claude Code's experimental agent teams off, once per project.
  *
- * moflo always wrote the setting together with an `agentTeams` block that
- * nothing reads. That block is the proof the setting is moflo's, so a user who
- * turns teams on themselves, before or after this runs, keeps them.
+ * moflo used to turn them on in every project, and not always in a way that can
+ * be told apart from a user's own setting. So this runs once whatever it finds,
+ * then records that it has. From then on the setting is the user's. An older
+ * moflo can turn teams on again; the `agentTeams` block it writes gives it away.
  *
- * @returns `changed` when anything was removed; `turnedOff` when agent teams were on.
+ * @returns `changed` when `settings` needs saving; `turnedOff` when agent teams were on.
  */
-export function removeAgentTeamsDefault(
+export function turnOffAgentTeamsOnce(
   settings: Record<string, unknown>,
 ): { changed: boolean; turnedOff: boolean } {
-  let changed = false;
-  for (const key of ['moflo', 'claudeFlow']) {
-    const tree = settings[key] as Record<string, unknown> | undefined;
-    if (!tree || typeof tree !== 'object' || !('agentTeams' in tree)) continue;
-    delete tree.agentTeams;
-    changed = true;
+  const trees = [settings.moflo, settings.claudeFlow].filter(
+    (t): t is Record<string, unknown> => t !== null && typeof t === 'object' && !Array.isArray(t),
+  );
+  const rewritten = trees.some((t) => 'agentTeams' in t);
+  if (!rewritten && trees.some((t) => t.agentTeamsReset === true)) {
+    return { changed: false, turnedOff: false };
   }
-  const env = settings.env as Record<string, unknown> | undefined;
-  const turnedOff = changed && env?.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS === '1';
+
+  for (const tree of trees) delete tree.agentTeams;
+  // A new `moflo` tree would hide an existing `claudeFlow` one from its readers.
+  if (trees.length === 0) trees.push((settings.moflo = {}) as Record<string, unknown>);
+  trees[0].agentTeamsReset = true;
+
+  const env = settings.env as Record<string, unknown> | null | undefined;
+  const turnedOff = /^(1|true|yes|on)$/i.test(String(env?.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS ?? ''));
   if (turnedOff) delete env!.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS;
-  return { changed, turnedOff };
+  return { changed: true, turnedOff };
 }
 
 /**

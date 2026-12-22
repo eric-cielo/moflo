@@ -32,7 +32,7 @@ import {
   computeHookBlockDrift,
   isHookBlockLocked,
 } from '../services/hook-block-hash.js';
-import { AGENT_TEAMS_NOTICE, normalizeLegacyFileToolRules, removeAgentTeamsDefault, rewriteIncorrectHookWiring, removeLegacyAttribution } from '../services/hook-wiring.js';
+import { AGENT_TEAMS_NOTICE, normalizeLegacyFileToolRules, turnOffAgentTeamsOnce, rewriteIncorrectHookWiring, removeLegacyAttribution } from '../services/hook-wiring.js';
 
 export { discoverTestDirs };
 
@@ -303,8 +303,16 @@ function generateHooks(root: string, force?: boolean, _answers?: MofloInitAnswer
     return { name: '.claude/settings.json', status: 'updated', detail: 'rewrote unparseable settings.json from canonical' };
   }
 
-  // Respect the explicit opt-out — same sentinel the launcher honours.
+  const agentTeams = turnOffAgentTeamsOnce(existing);
+  const agentTeamsDetail = agentTeams.turnedOff ? `moflo ${AGENT_TEAMS_NOTICE}` : 'agent teams already off';
+
+  // Respect the explicit opt-out — same sentinel the launcher honours. It locks
+  // the hooks only, so agent teams that are on are still turned off.
   if (isHookBlockLocked(existing) && !force) {
+    if (agentTeams.turnedOff) {
+      fs.writeFileSync(settingsPath, JSON.stringify(existing, null, 2), 'utf-8');
+      return { name: '.claude/settings.json', status: 'updated', detail: `hooks locked, left as they are; ${agentTeamsDetail}` };
+    }
     return { name: '.claude/settings.json', status: 'skipped', detail: 'moflo.hooks.locked=true (explicit opt-out)' };
   }
 
@@ -341,7 +349,6 @@ function generateHooks(root: string, force?: boolean, _answers?: MofloInitAnswer
   const strippedAttribution = removeLegacyAttribution(existing);
   // #1537 — legacy `Read(*)`/`Edit(*)`/… allow rules → bare tool names.
   const normalizedFileRules = normalizeLegacyFileToolRules(existing).length > 0;
-  const agentTeams = removeAgentTeamsDefault(existing);
 
   // Ensure statusLine + permissions/env scaffold is present — mirrors the
   // existing moflo-init.ts UX but no longer overwrites user values that are
@@ -375,8 +382,7 @@ function generateHooks(root: string, force?: boolean, _answers?: MofloInitAnswer
   if (scaffoldAdded.length > 0) parts.push(`+scaffold (${scaffoldAdded.join(',')})`);
   if (strippedAttribution) parts.push('-attribution (#1398)');
   if (normalizedFileRules) parts.push('↻file-tool rules (#1537)');
-  if (agentTeams.changed) parts.push('-agent teams settings');
-  if (agentTeams.turnedOff) parts.push(`moflo ${AGENT_TEAMS_NOTICE}`);
+  if (agentTeams.changed) parts.push(agentTeamsDetail);
   return { name: '.claude/settings.json', status: 'updated', detail: parts.join(', ') };
 }
 

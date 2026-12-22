@@ -73,6 +73,7 @@ export function generateSettings(options: InitOptions): object {
   settings.moflo = {
     version: '3.0.0',
     enabled: true,
+    agentTeamsReset: true, // nothing to undo here, see turnOffAgentTeamsOnce
     platform: {
       os: platform.os,
       arch: platform.arch,

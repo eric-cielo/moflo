@@ -29,7 +29,7 @@ import {
 import { generateClaudeMd } from './claudemd-generator.js';
 import { loadShippedScripts } from './shipped-scripts.js';
 import { writeEnvrc } from './envrc-generator.js';
-import { HOOK_TIMEOUT_SECONDS, removeLegacyTeamHooks, repairHookWiring, removeAgentTeamsDefault, rewriteIncorrectHookWiring } from '../services/hook-wiring.js';
+import { HOOK_TIMEOUT_SECONDS, removeLegacyTeamHooks, repairHookWiring, turnOffAgentTeamsOnce, rewriteIncorrectHookWiring } from '../services/hook-wiring.js';
 import { locateMofloRootPath } from '../services/moflo-require.js';
 import { errorDetail } from '../shared/utils/error-detail.js';
 import { readMofloEnv } from '../services/env-compat.js';
@@ -359,11 +359,11 @@ function mergeSettingsForUpgrade(existing: Record<string, unknown>): Record<stri
   // #1209 — read the canonical `moflo.*` tree, falling back to the pre-rebrand
   // `claudeFlow.*` tree, write `moflo.*`, then drop the legacy tree so the
   // consumer's settings.json migrates in place. The `hooks.locked` escape
-  // hatch survives the move via the spread.
-  const existingMofloTree =
-    (existing.moflo as Record<string, unknown>) ||
-    (existing.claudeFlow as Record<string, unknown>) ||
-    {};
+  // hatch survives the move via the spread. With both trees present, `moflo`
+  // wins per key, and a choice made only under `claudeFlow` is carried over.
+  const asTree = (t: unknown) =>
+    (t !== null && typeof t === 'object' && !Array.isArray(t) ? t : {}) as Record<string, unknown>;
+  const existingMofloTree = { ...asTree(existing.claudeFlow), ...asTree(existing.moflo) };
   const existingMemory = (existingMofloTree.memory as Record<string, unknown>) || {};
   merged.moflo = {
     ...existingMofloTree,
@@ -384,6 +384,14 @@ function mergeSettingsForUpgrade(existing: Record<string, unknown>): Record<stri
   repairHookWiring(merged);
 
   return merged;
+}
+
+/**
+ * Files moflo edits but does not ship. They never belong in the
+ * install manifest: anything listed there is deleted once it stops shipping.
+ */
+function isProjectOwned(rel: string): boolean {
+  return rel === '.claude/settings.json' || rel === '.claude/settings.local.json';
 }
 
 /**
@@ -554,21 +562,6 @@ export async function executeUpgrade(targetDir: string, _upgradeSettings = false
     } as unknown as InitResult;
     await writeEnvrc(targetDir, envrcAdapter);
 
-    // 1d. Build manifest of files we're installing, clean up stale ones
-    const manifestPath = path.join(targetDir, '.moflo', 'installed-files.json');
-    let previousManifest: string[] = [];
-    try { previousManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')); } catch { /* ok */ }
-    const currentManifest: string[] = [];
-
-    // Collect everything we just synced into the manifest
-    for (const entry of [...result.created, ...result.updated]) {
-      // Strip annotations like " (removed, obsolete)" — keep only clean paths
-      const clean = entry.replace(/\s*\(.*\)$/, '');
-      if (clean.startsWith('.claude/') || clean.startsWith('.moflo/')) {
-        currentManifest.push(clean);
-      }
-    }
-
     // 2. Create MISSING metrics files only (preserve existing data)
     const metricsDir = path.join(targetDir, '.moflo', 'metrics');
     const securityDir = path.join(targetDir, '.moflo', 'security');
@@ -667,7 +660,7 @@ export async function executeUpgrade(targetDir: string, _upgradeSettings = false
         try {
           const existingSettings = JSON.parse(fs.readFileSync(settingsPath, 'utf-8'));
           // Before the merge, which drops the legacy tree that can hold moflo's marker.
-          result.agentTeamsTurnedOff = removeAgentTeamsDefault(existingSettings).turnedOff;
+          result.agentTeamsTurnedOff = turnOffAgentTeamsOnce(existingSettings).turnedOff;
           const mergedSettings = mergeSettingsForUpgrade(existingSettings);
           fs.writeFileSync(settingsPath, JSON.stringify(mergedSettings, null, 2), 'utf-8');
           result.updated.push('.claude/settings.json');
@@ -712,38 +705,18 @@ export async function executeUpgrade(targetDir: string, _upgradeSettings = false
       }
     }
 
-    // ── Final: collect any additional generated files into manifest, then clean up stale ──
-    // Re-scan result arrays since metrics/security files were added after initial collection
-    for (const entry of [...result.created, ...result.updated]) {
-      const clean = entry.replace(/\s*\(.*\)$/, '');
-      if ((clean.startsWith('.claude/') || clean.startsWith('.moflo/')) && !currentManifest.includes(clean)) {
-        currentManifest.push(clean);
-      }
+    // Record what was installed, but only when session start has not already done
+    // so. Its list is the complete one, and it alone decides what is retired: this
+    // function never sees skills, agents or guidance, so to it they all look retired.
+    const manifestPath = path.join(targetDir, '.moflo', 'installed-files.json');
+    if (!fs.existsSync(manifestPath)) {
+      const installed = [...result.created, ...result.updated]
+        .map((entry) => entry.replace(/\s*\(.*\)$/, '')) // "path (note)" → path
+        .filter((rel) => rel.startsWith('.claude/') && !isProjectOwned(rel));
+      try {
+        fs.writeFileSync(manifestPath, JSON.stringify([...new Set(installed)], null, 2), 'utf-8');
+      } catch { /* non-fatal */ }
     }
-
-    // Remove files that were in the OLD manifest but NOT in the new one.
-    // This only deletes files moflo previously installed — never user or runtime files.
-    if (previousManifest.length > 0) {
-      const currentSet = new Set(currentManifest);
-      for (const rel of previousManifest) {
-        if (!currentSet.has(rel)) {
-          const abs = path.join(targetDir, rel);
-          try {
-            if (fs.existsSync(abs)) {
-              fs.unlinkSync(abs);
-              result.updated.push(`${rel} (removed, no longer shipped)`);
-            }
-          } catch { /* non-fatal */ }
-        }
-      }
-    }
-
-    // Write manifest for next upgrade
-    try {
-      const cfDir = path.join(targetDir, '.moflo');
-      if (!fs.existsSync(cfDir)) fs.mkdirSync(cfDir, { recursive: true });
-      fs.writeFileSync(manifestPath, JSON.stringify(currentManifest, null, 2), 'utf-8');
-    } catch { /* non-fatal */ }
 
   } catch (error) {
     result.success = false;

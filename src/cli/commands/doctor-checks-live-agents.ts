@@ -16,7 +16,7 @@ import { findProjectRoot } from '../services/project-root.js';
 import type { HealthCheck } from './doctor-types.js';
 
 const NAME = 'Agent Tracking';
-const FIX = 'Restart Claude Code to restore the hook helper, or run `flo init --upgrade`';
+const FIX = 'Restart Claude Code to restore the hook helper, or run `flo init upgrade`';
 const PROBE_ID = 'doctor-probe';
 
 function runHook(helper: string, command: string, projectDir: string): string | null {

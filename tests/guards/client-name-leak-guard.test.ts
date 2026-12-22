@@ -202,5 +202,5 @@ describe('client-name leak guard — live fire over tracked files', () => {
 
     // Printed in full so a failure names the file and the identifier directly.
     expect(offenders).toEqual([]);
-  });
+  }, 60_000); // reads every tracked file, so 5s is too tight on a busy machine
 });

@@ -1292,6 +1292,12 @@ try {
       const { syncFile, failures: syncFailures } = makeSyncer({
         onSuccess: (key, dest) => recordManifestEntry(key, dest),
       });
+      // Folders this round could not read, so their files must not look retired.
+      const unreadPrefixes = [];
+      const warnUnread = (prefix) => (message) => {
+        unreadPrefixes.push(prefix);
+        emitWarning(message);
+      };
 
       // Single source of truth for what we sync into the consumer's .claude/ —
       // bin/lib/shipped-scripts.json (#1191). Read from the freshly-installed
@@ -1345,7 +1351,7 @@ try {
           try {
             migrationEntries = readdirSync(migrationsSrcDir, { recursive: true, withFileTypes: true });
           } catch (err) {
-            emitWarning(`migrations source readdir failed (${errMessage(err)})`);
+            warnUnread('.claude/scripts/migrations/')(`migrations source readdir failed (${errMessage(err)})`);
             migrationEntries = [];
           }
           for (const entry of migrationEntries) {
@@ -1420,7 +1426,7 @@ try {
       await syncDirRecursive(
         resolve(projectRoot, 'node_modules/moflo/.claude/agents'),
         '.claude/agents',
-        { projectRoot, syncFile, onWarn: emitWarning },
+        { projectRoot, syncFile, onWarn: warnUnread('.claude/agents/') },
       );
       // #1308 — excludeTopLevel is INTERNAL_SKILLS plus, when the consumer has
       // opted into a `skills: categories: [...]` selection in moflo.yaml, every
@@ -1439,7 +1445,7 @@ try {
       await syncDirRecursive(
         resolve(projectRoot, 'node_modules/moflo/.claude/skills'),
         '.claude/skills',
-        { projectRoot, syncFile, excludeTopLevel: excludedSkills, onWarn: emitWarning },
+        { projectRoot, syncFile, excludeTopLevel: excludedSkills, onWarn: warnUnread('.claude/skills/') },
       );
 
       // Sync all shipped guidance files from node_modules/moflo/.claude/guidance/shipped/
@@ -1452,12 +1458,17 @@ try {
           for (const file of shippedFiles) {
             const src = resolve(shippedDir, file);
             const dest = resolve(guidanceDir, file);
-            const content = readFileSync(src, 'utf-8');
-            writeFileSync(dest, sessionStartMirrorHeader(file) + content);
-            recordManifestEntry(`.claude/guidance/${file}`, dest);
+            const key = `.claude/guidance/${file}`;
+            try {
+              const content = readFileSync(src, 'utf-8');
+              writeFileSync(dest, sessionStartMirrorHeader(file) + content);
+              recordManifestEntry(key, dest);
+            } catch (err) {
+              syncFailures.push({ key, message: errMessage(err), src, dest });
+            }
           }
         } catch (err) {
-          emitWarning(`shipped guidance sync failed (${errMessage(err)})`);
+          warnUnread('.claude/guidance/')(`shipped guidance sync failed (${errMessage(err)})`);
         }
       }
 
@@ -1469,8 +1480,24 @@ try {
       let removedFiles = 0;
       if (previousManifest.length > 0) {
         const currentSet = new Set(currentManifest.map((e) => e.path));
+        const failedSet = new Set(syncFailures.map((f) => f.key));
+        // Absent from this round's list does not mean retired: syncing may be off
+        // in moflo.yaml, the shipped list unreadable, or the copy may have failed.
+        const wasNotSynced = (rel) => failedSet.has(rel)
+          || unreadPrefixes.some((prefix) => rel.startsWith(prefix))
+          || (rel.startsWith('.claude/scripts/') && (!autoUpdateConfig.scripts || scriptFiles.length === 0))
+          || (rel.startsWith('.claude/helpers/') && (!autoUpdateConfig.helpers || binHelperFiles.length === 0));
         for (const { path: rel } of previousManifest) {
           if (currentSet.has(rel)) continue;
+          if (wasNotSynced(rel)) {
+            // Stay listed, so it can still be cleaned up once it really is retired.
+            const kept = resolve(projectRoot, rel);
+            if (existsSync(kept)) recordManifestEntry(rel, kept);
+            continue;
+          }
+          // `flo init upgrade` used to list these too. They hold the user's
+          // settings and data, so they are never a retired file.
+          if (/^\.claude\/settings(\.local)?\.json$/.test(rel) || rel.startsWith('.moflo/')) continue;
           const abs = resolve(projectRoot, rel);
           try {
             if (existsSync(abs)) {
@@ -1783,11 +1810,11 @@ try {
             settingsChanges.push(`rewrote ${plural(rewritten.length, 'legacy file-tool permission rule')}`);
           }
         }
-        if (typeof mod.removeAgentTeamsDefault === 'function') {
-          const { changed, turnedOff } = mod.removeAgentTeamsDefault(settings);
+        if (typeof mod.turnOffAgentTeamsOnce === 'function') {
+          const { changed, turnedOff } = mod.turnOffAgentTeamsOnce(settings);
           if (changed) {
             dirty = true;
-            settingsChanges.push('removed unused agent teams settings');
+            settingsChanges.push(turnedOff ? 'turned off agent teams' : 'agent teams already off');
           }
           if (turnedOff) agentTeamsNotice = mod.AGENT_TEAMS_NOTICE;
         }
