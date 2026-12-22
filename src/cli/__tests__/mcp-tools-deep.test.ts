@@ -231,7 +231,7 @@ describe('MCP Tools Deep Test Suite', () => {
       const minCounts: Record<string, number> = {
         'agent-tools': 6,
         'moflodb-tools': 15,
-        'hive-mind-tools': 9,
+        'hive-mind-tools': 11,
         'memory-tools': 6,
         'neural-tools': 3,
         'performance-tools': 2,

@@ -21,7 +21,7 @@
 | `status`    | 3           | System status monitoring with watch mode                                 |
 | `workflow`  | 6           | Workflow execution and template management                               |
 | `hooks`     | 17          | Self-learning hooks + 12 background workers                              |
-| `hive-mind` | 6           | Queen-led Byzantine fault-tolerant consensus                             |
+| `hive-mind` | 6           | Reviews by independent agents, and voting among registered workers       |
 
 ### Advanced Commands
 
@@ -208,11 +208,13 @@ a real findings UI, not a default-on background task.
 
 ### Consensus Strategies
 
-- `byzantine` — BFT (tolerates f < n/3 faulty)
-- `raft` — Leader-based (tolerates f < n/2)
-- `gossip` — Epidemic for eventual consistency
-- `crdt` — Conflict-free replicated data types
-- `quorum` — Configurable quorum-based
+- `majority` — More than half must agree (default)
+- `two-thirds` — At least two thirds must agree
+- `unanimous` — Everyone must agree
+
+`byzantine`, `raft`, `gossip`, `crdt` and `quorum` are accepted for older scripts and apply `majority`.
+
+**Use `mcp__moflo__hive-mind_review` to get judgements from real agents.** `hive-mind_consensus` only counts votes from registered workers, and registering a worker does not start an agent.
 
 ---
 

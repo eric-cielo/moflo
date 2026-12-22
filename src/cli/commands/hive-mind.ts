@@ -51,12 +51,13 @@ const TOPOLOGIES = [
 
 // Consensus strategies
 const CONSENSUS_STRATEGIES = [
-  { value: 'byzantine', label: 'Byzantine Fault Tolerant', hint: '2/3 majority, handles malicious actors' },
-  { value: 'raft', label: 'Raft', hint: 'Leader-based consensus' },
-  { value: 'gossip', label: 'Gossip', hint: 'Eventually consistent, scalable' },
-  { value: 'crdt', label: 'CRDT', hint: 'Conflict-free replicated data' },
-  { value: 'quorum', label: 'Quorum', hint: 'Simple majority voting' }
+  { value: 'majority', label: 'Majority', hint: 'More than half must agree' },
+  { value: 'two-thirds', label: 'Two thirds', hint: 'At least two thirds must agree' },
+  { value: 'unanimous', label: 'Unanimous', hint: 'Everyone must agree' }
 ];
+
+/** Still accepted from older scripts; each applies majority, as it always has. */
+const OLDER_CONSENSUS_NAMES = ['byzantine', 'raft', 'gossip', 'crdt', 'quorum'];
 
 /**
  * Group workers by their type for prompt generation
@@ -88,7 +89,7 @@ function generateHiveMindPrompt(
   const currentTime = new Date().toISOString();
   const workerTypes = Object.keys(workerGroups);
   const queenType = (flags.queenType as string) || 'strategic';
-  const consensusAlgorithm = (flags.consensus as string) || 'byzantine';
+  const consensusAlgorithm = (flags.consensus as string) || 'majority';
   const topology = (flags.topology as string) || 'hierarchical-mesh';
 
   return `🧠 HIVE MIND COLLECTIVE INTELLIGENCE SYSTEM
@@ -223,7 +224,7 @@ async function spawnClaudeCodeInstance(
       `Queen Type: ${output.highlight((flags.queenType as string) || 'strategic')}`,
       `Worker Count: ${output.highlight(String(workers.length))}`,
       `Worker Types: ${output.highlight(Object.keys(workerGroups).join(', '))}`,
-      `Consensus: ${output.highlight((flags.consensus as string) || 'byzantine')}`,
+      `Consensus: ${output.highlight((flags.consensus as string) || 'majority')}`,
       `MCP Tools: ${output.success('Full moflo integration enabled')}`
     ]);
 
@@ -397,8 +398,8 @@ const initCommand: Command = {
       short: 'c',
       description: 'Consensus strategy',
       type: 'string',
-      choices: CONSENSUS_STRATEGIES.map(s => s.value),
-      default: 'byzantine'
+      choices: [...CONSENSUS_STRATEGIES.map(s => s.value), ...OLDER_CONSENSUS_NAMES],
+      default: 'majority'
     },
     {
       name: 'max-agents',
@@ -423,7 +424,7 @@ const initCommand: Command = {
   ],
   examples: [
     { command: 'flo hive-mind init -t hierarchical-mesh', description: 'Init hierarchical mesh' },
-    { command: 'flo hive-mind init -c byzantine -m 20', description: 'Init with Byzantine consensus' }
+    { command: 'flo hive-mind init -c two-thirds -m 20', description: 'Init with a two-thirds voting rule' }
   ],
   action: async (ctx: CommandContext): Promise<CommandResult> => {
     let topology = ctx.flags.topology as string;
@@ -447,7 +448,7 @@ const initCommand: Command = {
 
     const config = {
       topology: topology || 'hierarchical-mesh',
-      consensus: consensus || 'byzantine',
+      consensus: consensus || 'majority',
       maxAgents: ctx.flags.maxAgents as number || 15,
       persist: ctx.flags.persist as boolean,
       memoryBackend: ctx.flags.memoryBackend as string || 'hybrid'
@@ -810,7 +811,7 @@ const statusCommand: Command = {
           `Hive ID: ${hiveId}`,
           `Status: ${formatHiveStatus(String(status))}`,
           `Topology: ${result.topology ?? 'mesh'}`,
-          `Consensus: ${result.consensus ?? 'byzantine'}`,
+          `Consensus: ${result.consensus ?? 'majority'}`,
           '',
           `Queen: ${queenId}`,
           `  Status: ${formatAgentStatus(queenStatus)}`,
@@ -1069,6 +1070,7 @@ const consensusCommand: Command = {
     const action = ctx.flags.action as string || 'list';
     try {
       const result = await callMCPTool<Record<string, unknown>>('hive-mind_consensus', { action, proposalId: ctx.flags.proposalId, type: ctx.flags.type, value: ctx.flags.value, vote: ctx.flags.vote === 'yes', voterId: ctx.flags.voterId });
+      if (typeof result.error === 'string') { output.printError(result.error); return { success: false, exitCode: 1, data: result }; }
       if (ctx.flags.format === 'json') { output.printJson(result); return { success: true, data: result }; }
       if (action === 'list') {
         output.writeln(output.bold('\nPending Proposals'));
@@ -1246,7 +1248,7 @@ export const hiveMindCommand: Command = {
     output.writeln('Features:');
     output.printList([
       'Queen-led hierarchical coordination',
-      'Byzantine fault tolerant consensus',
+      'Majority, two-thirds or unanimous voting',
       'HNSW-accelerated pattern matching',
       'Cross-session memory persistence',
       'Automatic load balancing',

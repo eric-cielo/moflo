@@ -1622,7 +1622,7 @@ MoFlo V4 is a domain-driven design architecture for multi-agent AI coordination 
 - **15-Agent Swarm Coordination** with hierarchical and mesh topologies
 - **HNSW Vector Search** - approximate-nearest-neighbor (ANN) pattern retrieval
 - **SONA Neural Learning** - Self-optimizing with <0.05ms adaptation
-- **Byzantine Fault Tolerance** - Queen-led consensus mechanisms
+- **Independent Reviews** - Several agents judge the same work, and each finding is proven or disproven
 - **MCP Server Integration** - Model Context Protocol support
 
 ### Current Configuration
@@ -1870,13 +1870,11 @@ npx moflo memory init --force
 \`researcher\`, \`coder\`, \`analyst\`, \`tester\`, \`architect\`, \`reviewer\`, \`optimizer\`, \`documenter\`
 
 ### Consensus Mechanisms
-| Mechanism | Fault Tolerance | Use Case |
-|-----------|-----------------|----------|
-| \`byzantine\` | f < n/3 faulty | Adversarial |
-| \`raft\` | f < n/2 failed | Leader-based |
-| \`gossip\` | Eventually consistent | Large scale |
-| \`crdt\` | Conflict-free | Distributed |
-| \`quorum\` | Configurable | Flexible |
+| Voting rule | Passes when |
+|-------------|-------------|
+| \`majority\` | More than half agree (default) |
+| \`two-thirds\` | At least two thirds agree |
+| \`unanimous\` | Everyone agrees |
 
 ### Hive-Mind Commands
 \`\`\`bash
@@ -1890,7 +1888,7 @@ npx moflo hive-mind status
 npx moflo hive-mind spawn --count 5 --type worker
 
 # Consensus
-npx moflo hive-mind consensus --propose "task"
+npx moflo hive-mind consensus --action propose --value "task"
 \`\`\`
 
 ---

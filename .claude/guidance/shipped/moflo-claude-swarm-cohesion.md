@@ -82,12 +82,12 @@ TaskUpdate({ taskId: "0", addBlockedBy: ["4", "5"] })  // Coordinator blocked by
 
 **MCP (preferred):**
 - Swarm: `mcp__moflo__swarm_init` — `topology: "hierarchical"`, `maxAgents: 8`, `strategy: "specialized"`
-- Hive-mind: `mcp__moflo__hive-mind_init` — `topology: "hierarchical-mesh"`, `consensus: "byzantine"`
+- Hive-mind: `mcp__moflo__hive-mind_init` — `topology: "mesh"`, then `mcp__moflo__hive-mind_review` to have independent agents judge the work. Pass each returned prompt to the `Agent` tool unchanged; results are read from the agents themselves.
 
 **CLI fallback:**
 ```bash
 npx flo swarm init --topology hierarchical --max-agents 8 --strategy specialized
-npx flo hive-mind init --topology hierarchical-mesh --consensus byzantine
+npx flo hive-mind init --topology mesh --consensus majority
 ```
 
 ### Step 4: Spawn Agents With Task References
