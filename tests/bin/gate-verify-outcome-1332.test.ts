@@ -152,6 +152,55 @@ describe('#1332 check-before-done gates on the verdict, not attendance', () => {
   });
 });
 
+describe('a PASS must be backed by its own criteria', () => {
+  function recordPass(criteria: unknown): void {
+    runGate('record-verify-run', { ...baseEnv(tmpDir), TOOL_INPUT_skill: 'verify' });
+    runGate('record-verify-outcome', {
+      ...baseEnv(tmpDir),
+      TOOL_INPUT_key: 'verify:some-change:20260803T2200',
+      TOOL_INPUT_metadata: JSON.stringify({ type: 'verify-record', overall: 'PASS', criteria }),
+    });
+  }
+
+  it.each([
+    ['a failed criterion', [{ id: 1, verdict: 'PASS' }, { id: 2, verdict: 'FAIL' }], /1 of 2 criteria are not PASS \(2=FAIL\)/],
+    ['a verdict outside the allowed values', [{ id: 1, verdict: 'PARTIAL' }], /1=PARTIAL/],
+    ['a criterion with no verdict', [{ id: 1 }], /1=none/],
+    ['a null criterion', [null], /\?=none/],
+    ['an empty list', [], /lists no criteria/],
+    ['no list at all', undefined, /lists no criteria/],
+    ['a list that is not an array', 'all good', /lists no criteria/],
+  ])('blocks on %s', (_name, criteria, message) => {
+    recordPass(criteria);
+    expect(readState(tmpDir).verifyOutcome).toBe('UNVERIFIED');
+    const res = attemptPr(tmpDir);
+    expect(res.exitCode).toBe(2);
+    expect(res.stderr).toMatch(message);
+  });
+
+  it('allows a PASS whose criteria all passed, whatever the letter case', () => {
+    recordPass([{ id: 1, verdict: 'PASS' }, { id: 2, verdict: 'pass' }]);
+    expect(attemptPr(tmpDir).exitCode).toBe(0);
+  });
+
+  it('normalises the overall verdict the same way as each criterion', () => {
+    runGate('record-verify-run', { ...baseEnv(tmpDir), TOOL_INPUT_skill: 'verify' });
+    runGate('record-verify-outcome', {
+      ...baseEnv(tmpDir),
+      TOOL_INPUT_key: 'verify:some-change:20260803T220015',
+      TOOL_INPUT_metadata: JSON.stringify({ type: 'verify-record', overall: ' pass ', criteria: [{ id: 1, verdict: ' pass ' }] }),
+    });
+    expect(attemptPr(tmpDir).exitCode).toBe(0);
+  });
+
+  it('drops the old reason when a later attempt passes', () => {
+    recordPass([]);
+    recordPass([{ id: 1, verdict: 'PASS' }]);
+    expect(readState(tmpDir).verifyReason).toBeNull();
+    expect(attemptPr(tmpDir).exitCode).toBe(0);
+  });
+});
+
 describe('#1332 the four block states are distinguishable', () => {
   it('never-verified, failed, no-verdict and invalidated produce different messages', () => {
     const messages = new Set<string>();

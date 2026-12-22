@@ -852,6 +852,7 @@ function freshWorkflowState() {
     simplifyFingerprint: null,
     verifyRun: false,
     verifyOutcome: null,
+    verifyReason: null,
     verifyFingerprint: null,
     interactionCount: 0,
     contextBand: null,

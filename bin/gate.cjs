@@ -13,7 +13,7 @@ var STATE_FILE = path.join(PROJECT_DIR, '.claude', 'workflow-state.json');
 // the code it describes, so a change made outside Write/Edit/MultiEdit (a Bash
 // write, a branch switch, the next issue in the same session) invalidates it.
 // See creditFingerprint() for why the boolean flags alone cannot.
-var STATE_DEFAULTS = { tasksCreated: false, taskCount: 0, tasksAcknowledged: false, memorySearched: false, memorySearchedBy: {}, memoryRequired: true, learningsStored: false, testsRun: false, testsFingerprint: null, simplifyRun: false, simplifySnapshotSha: null, simplifyFingerprint: null, verifyRun: false, verifyOutcome: null, verifyFingerprint: null, interactionCount: 0, contextBand: null, compactedAt: null, sessionStart: null, lastBlockedAt: null, lastNamespaceHint: '', lastNamespaceHintEmittedBy: {}, flMode: null, swarmInitialized: false, hiveInitialized: false, sddMode: false, activeSddSlug: null };
+var STATE_DEFAULTS = { tasksCreated: false, taskCount: 0, tasksAcknowledged: false, memorySearched: false, memorySearchedBy: {}, memoryRequired: true, learningsStored: false, testsRun: false, testsFingerprint: null, simplifyRun: false, simplifySnapshotSha: null, simplifyFingerprint: null, verifyRun: false, verifyOutcome: null, verifyReason: null, verifyFingerprint: null, interactionCount: 0, contextBand: null, compactedAt: null, sessionStart: null, lastBlockedAt: null, lastNamespaceHint: '', lastNamespaceHintEmittedBy: {}, flMode: null, swarmInitialized: false, hiveInitialized: false, sddMode: false, activeSddSlug: null };
 
 // Per-actor memory-search tracking (#838). The legacy `memorySearched` boolean
 // is session-wide, so once the parent searches memory, every spawned subagent
@@ -176,6 +176,25 @@ function isVerifyOutcomeHookWired() {
     return fs.readFileSync(path.join(PROJECT_DIR, '.claude', 'settings.json'), 'utf-8')
       .indexOf('record-verify-outcome') >= 0;
   } catch (e) { return true; }
+}
+
+function normalizeVerdict(verdict) {
+  return typeof verdict === 'string' ? verdict.trim().toUpperCase() : '';
+}
+
+// Why a PASS is not backed by its own criteria, or null when it is. The skill
+// defines PASS as "every criterion passed", so a record that contradicts itself
+// (or lists nothing) has not proven anything.
+function unprovenPassReason(criteria) {
+  if (!Array.isArray(criteria) || criteria.length === 0) return 'it lists no criteria';
+  var open = criteria.filter(function(c) {
+    return !c || normalizeVerdict(c.verdict) !== 'PASS';
+  });
+  if (open.length === 0) return null;
+  var named = open.slice(0, 3).map(function(c) {
+    return (c && c.id !== undefined ? c.id : '?') + '=' + String((c && c.verdict) || 'none').slice(0, 20);
+  }).join(', ');
+  return open.length + ' of ' + criteria.length + ' criteria are not PASS (' + named + (open.length > 3 ? ', …' : '') + ')';
 }
 
 var config = loadGateConfig();
@@ -2150,10 +2169,15 @@ switch (command) {
     var parsedMeta = null;
     try { parsedMeta = JSON.parse(rawMeta); } catch (e) { parsedMeta = null; }
     if (!parsedMeta || typeof parsedMeta !== 'object' || parsedMeta.type !== 'verify-record') break;
-    var overall = typeof parsedMeta.overall === 'string' ? parsedMeta.overall.toUpperCase() : '';
+    var overall = normalizeVerdict(parsedMeta.overall);
     if (overall !== 'PASS' && overall !== 'FAIL' && overall !== 'UNVERIFIED') {
       process.stderr.write('gate: record-verify-outcome — unrecognised overall="' + parsedMeta.overall + '"; treating as not-passing\n');
       overall = 'UNVERIFIED';
+    }
+    var unproven = overall === 'PASS' ? unprovenPassReason(parsedMeta.criteria) : null;
+    if (unproven) {
+      overall = 'UNVERIFIED';
+      process.stderr.write('gate: record-verify-outcome — overall is PASS but ' + unproven + '; recorded as UNVERIFIED\n');
     }
     var vs = readState();
     // #1348 — refuse a verdict for a run that is no longer live. `verifyRun`
@@ -2168,6 +2192,7 @@ switch (command) {
       break;
     }
     vs.verifyOutcome = overall;
+    vs.verifyReason = unproven;
     writeState(vs);
     break;
   }
@@ -2430,6 +2455,9 @@ switch (command) {
       process.stderr.write('Last gate reset: ' + sd.lastResetBy.file + ' (verify)\n');
     } else if (!sd.verifyRun) {
       process.stderr.write('  - the change has not been verified since the last code edit (run /verify)\n');
+    } else if (sd.verifyOutcome === 'UNVERIFIED' && sd.verifyReason) {
+      process.stderr.write('  - /verify recorded an overall PASS, but ' + sd.verifyReason + '\n');
+      process.stderr.write('    Every criterion needs its own PASS. Prove or fix the rest, then re-run /verify and store metadata.criteria.\n');
     } else if (sd.verifyOutcome === 'FAIL' || sd.verifyOutcome === 'UNVERIFIED') {
       process.stderr.write('  - /verify ran and returned ' + sd.verifyOutcome + ' — fix the failing criteria, then re-run /verify\n');
       process.stderr.write('    (a FAIL is a real result, not a gate error; the PR is blocked because the change did not meet its acceptance criteria)\n');

@@ -249,7 +249,7 @@ export function shouldPurgeOnSessionStart(namespace: string): boolean {
 export const TASKLIST_RETENTION_CAP = 200;
 
 /**
- * Namespace holding `/verify`'s per-run verdict records (`verify:<slug>` keys).
+ * Namespace holding `/verify`'s per-run verdict records (`verify:<slug>:<UTC time>` keys).
  *
  * These used to land in `learnings` (#1375). They are audit exhaust, not
  * distilled insight: each names one commit, one issue, and a criteria list that
@@ -269,14 +269,13 @@ export const VERIFY_RECORD_NAMESPACE = 'verify';
  * Maximum number of {@link VERIFY_RECORD_NAMESPACE} rows kept across session
  * restarts, trimmed by the same session-start retention pass as `tasklist`.
  *
- * Records are keyed per issue/slug, so re-verifying upserts rather than
- * appends — growth tracks *distinct issues verified*, which is unbounded over
- * a repo's life. Moving unbounded growth from `learnings` into a new namespace
+ * Records are keyed per attempt, so a rerun cannot overwrite an earlier FAIL —
+ * growth tracks *attempts*, which is unbounded over a repo's life. Moving unbounded growth from `learnings` into a new namespace
  * and calling it fixed would just relocate the problem, so the cap ships with
- * the move. 100 is well past the point where an older verdict is still worth
+ * the move. 200 leaves room for reruns and is still well past the point where an older verdict is still worth
  * consulting: nobody checks issue #200's criteria while working on #1400.
  */
-export const VERIFY_RETENTION_CAP = 100;
+export const VERIFY_RETENTION_CAP = 200;
 
 /**
  * Minimal contract the bridge needs from an embedder. Tests inject a stub

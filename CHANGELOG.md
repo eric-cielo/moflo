@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — a `/verify` PASS must be backed by its own criteria
+
+- **The PR gate checks the verdict against its criteria.** It read only the overall result, so a PASS
+  listing no criteria, or one that had not passed, still opened the gate. Both now count as
+  `UNVERIFIED`, and the block message names what is missing.
+- **Every attempt is kept.** Records are keyed per attempt, so a rerun no longer overwrites an
+  earlier FAIL. The newest 200 are kept, up from 100. Existing records are untouched.
+- **Records say where the criteria came from** (`criteriaSource`) **and what was not tested**
+  (`notTested`). Inferred criteria now come from the request, never from the diff.
+
+The gate and the skill update together at the first session start after upgrading.
+
 ### Added — `/flo-simplify` looks for correctness bugs on larger diffs
 
 The NORMAL and DEEP tiers now run four reviewers instead of three. The fourth looks only for bugs the

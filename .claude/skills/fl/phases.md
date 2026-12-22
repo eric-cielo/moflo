@@ -290,6 +290,8 @@ gh pr create --title "type(scope): description" --body "## Summary
 - [x] Integration tests pass
 - [x] E2E tests pass
 - [ ] Manual testing done
+- [ ] Not tested: <each entry in /verify's notTested, or delete this line>
+- Criteria were inferred from the request <delete this line unless /verify's criteriaSource is "inferred">
 
 Closes #<issue-number>"
 ```
