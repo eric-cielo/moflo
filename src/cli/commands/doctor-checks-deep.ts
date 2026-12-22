@@ -96,7 +96,7 @@ export async function checkSubagentHealth(): Promise<HealthCheck> {
       agentType: 'tester',
       id: generateId('doctor-probe'),
       priority: 'low',
-      metadata: { purpose: 'doctor-health-check' },
+      config: { ephemeral: true },
     }, {});
 
     // `idle` is the AgentState status returned by the live coordinator (post
@@ -110,33 +110,33 @@ export async function checkSubagentHealth(): Promise<HealthCheck> {
     let statusOk = false;
     let terminateOk = false;
 
-    // Verify status if available (tolerates 'not_found' — expected without a coordinator)
     if (statusTool?.handler) {
       try {
         const statusResult = await statusTool.handler({ agentId, includeMetrics: false, includeHistory: false }, {});
         statusOk = true;
-        if (statusResult?.status && !['active', 'idle', 'not_found'].includes(statusResult.status)) {
-          return { name: 'Subagent Health', status: 'warn', message: `Agent spawned but status is ${statusResult.status}` };
+        if (!['active', 'idle', 'busy'].includes(statusResult?.status)) {
+          return { name: 'Subagent Health', status: 'fail', message: `Agent registered but its status is ${statusResult?.status}` };
         }
-      } catch {
-        // Status lookup failed — non-fatal, probe agent may not persist
-        statusOk = true; // handler exists and was invoked
+      } catch (err) {
+        return { name: 'Subagent Health', status: 'fail', message: `agent_status failed: ${errorDetail(err)}` };
       }
     }
 
     // Terminate the test agent
     if (terminateTool?.handler) {
       try {
-        await terminateTool.handler({ agentId, graceful: true, reason: 'doctor-probe-cleanup' }, {});
+        const terminated = await terminateTool.handler({ agentId, graceful: true, reason: 'doctor-probe-cleanup' }, {});
+        if (terminated?.success !== true) {
+          return { name: 'Subagent Health', status: 'fail', message: `agent_terminate failed: ${terminated?.error ?? 'no success reported'}` };
+        }
         terminateOk = true;
-      } catch {
-        // Terminate may fail for non-persistent agents — non-fatal
-        terminateOk = true; // handler exists and was invoked
+      } catch (err) {
+        return { name: 'Subagent Health', status: 'fail', message: `agent_terminate failed: ${errorDetail(err)}` };
       }
     }
 
     const parts = ['spawn', statusOk ? 'status' : null, terminateOk ? 'terminate' : null].filter(Boolean);
-    return { name: 'Subagent Health', status: 'pass', message: `Lifecycle OK (${parts.join(' → ')})` };
+    return { name: 'Subagent Health', status: 'pass', message: `Agent records OK (${parts.join(' → ')}); does not run an agent` };
   } catch (err) {
     const msg = errorDetail(err);
     return { name: 'Subagent Health', status: 'fail', message: `Agent lifecycle failed: ${msg}`, fix: 'npm run build' };

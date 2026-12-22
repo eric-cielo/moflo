@@ -173,7 +173,10 @@ export function getReferenceHookBlock(): HooksTree {
       { hooks: [scriptHookSub('meditate-capture.mjs', 'meditate-detect', 10)] },
     ],
     SubagentStart: [
-      { hooks: [helperHook('subagent-start.cjs', '', 10)] },
+      { hooks: [helperHook('subagent-start.cjs', '', 10), helperHook('agent-tracker.cjs', 'record-agent-start', 10)] },
+    ],
+    SubagentStop: [
+      { hooks: [helperHook('agent-tracker.cjs', 'record-agent-stop', 10)] },
     ],
     SessionStart: [
       {
@@ -217,7 +220,6 @@ function normaliseHookBlock(raw: unknown): HookBlock | null {
   const hooksIn = Array.isArray(r.hooks) ? r.hooks : [];
   const hooks = hooksIn.map(normaliseHookEntry).filter((h): h is HookEntry => h !== null);
   if (hooks.length === 0) return null;
-  hooks.sort((a, b) => a.command.localeCompare(b.command));
   const out: HookBlock = { hooks };
   if (typeof r.matcher === 'string' && r.matcher.length > 0) out.matcher = r.matcher;
   return out;
@@ -236,9 +238,18 @@ export function normaliseHooks(raw: unknown): HooksTree {
   for (const event of eventNames) {
     const arr = events[event];
     if (!Array.isArray(arr)) continue;
-    const blocks = arr
-      .map(normaliseHookBlock)
-      .filter((b): b is HookBlock => b !== null);
+    // Hooks under one matcher run the same whether they share a block or not, so
+    // merge them: otherwise a hook added in its own block reads as drift forever.
+    const byMatcher = new Map<string, HookBlock>();
+    for (const rawBlock of arr) {
+      const block = normaliseHookBlock(rawBlock);
+      if (!block) continue;
+      const existing = byMatcher.get(block.matcher ?? '');
+      if (existing) existing.hooks.push(...block.hooks);
+      else byMatcher.set(block.matcher ?? '', block);
+    }
+    const blocks = [...byMatcher.values()];
+    for (const block of blocks) block.hooks.sort((a, b) => a.command.localeCompare(b.command));
     if (blocks.length === 0) continue;
     blocks.sort((a, b) => {
       const am = a.matcher ?? '';

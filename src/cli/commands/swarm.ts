@@ -6,6 +6,7 @@
 import type { Command, CommandContext, CommandResult } from '../types.js';
 import { output } from '../output.js';
 import { select, confirm, multiSelect } from '../prompt.js';
+import { findLiveAgentsRoot, readLiveAgents, summarizeLiveAgents } from '../services/live-agents.js';
 import { callMCPTool, MCPClientError } from '../mcp-client.js';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -128,11 +129,11 @@ function getSwarmStatus(swarmId?: string) {
   // subcommands resolve the same file.
   const swarmState = readSwarmState();
 
-  // agents/tasks counters: no file-store readers post-#1168. Coordinator
-  // MCP tools own the live counts; getSwarmStatus surfaces a static summary
-  // of the persisted state file plus session/memory rough indicators.
-  const activeAgents = 0;
-  const totalAgents = 0;
+  // Agent counts come from the hook that records each agent Claude Code runs.
+  // Task counts have no reader here: the coordinator's MCP tools own them.
+  const liveAgents = readLiveAgents(findLiveAgentsRoot());
+  const liveSummary = summarizeLiveAgents(liveAgents);
+  const activeAgents = liveSummary.running;
   const completedTasks = 0;
   const inProgressTasks = 0;
   const pendingTasks = 0;
@@ -173,7 +174,7 @@ function getSwarmStatus(swarmId?: string) {
 
   // Determine status
   let status = 'idle';
-  if (inProgressTasks > 0 || activeAgents > 0) {
+  if (swarmState && (inProgressTasks > 0 || activeAgents > 0)) {
     status = 'running';
   } else if (completedTasks > 0 && pendingTasks === 0 && inProgressTasks === 0) {
     status = 'completed';
@@ -191,10 +192,11 @@ function getSwarmStatus(swarmId?: string) {
     objective: swarmState?.objective || 'No active objective',
     strategy: swarmState?.strategy || 'none',
     agents: {
-      total: totalAgents,
+      total: liveAgents.length,
       active: activeAgents,
-      idle: Math.max(0, totalAgents - activeAgents),
-      completed: 0
+      idle: 0,
+      completed: liveSummary.finished,
+      unresponsive: liveSummary.unresponsive
     },
     progress,
     tasks: {
@@ -214,7 +216,7 @@ function getSwarmStatus(swarmId?: string) {
       messagesSent: 0,
       conflictsResolved: 0
     },
-    hasActiveSwarm: !!swarmState || totalAgents > 0
+    hasActiveSwarm: !!swarmState
   };
 }
 
@@ -530,13 +532,10 @@ const startCommand: Command = {
     output.printSuccess(`Objective recorded against swarm ${executionState.swarmId}`);
     output.writeln(output.dim(`  Monitor: flo swarm status ${executionState.swarmId}`));
     output.writeln();
-    // Say plainly what did NOT happen. The CLI reaches its MCP tools in-process
-    // (see SwarmStateFile above), so agents spawned here would not outlive this
-    // command — the long-lived coordinator is the one inside the MCP server.
+    // Say plainly what did NOT happen: only Claude Code's Agent tool runs agents.
     output.printInfo('No agents were spawned by this command.');
-    output.writeln(output.dim('  The roster above is a plan. Agents run on the long-lived coordinator'));
-    output.writeln(output.dim('  in the MCP server — drive them from a Claude Code session with the'));
-    output.writeln(output.dim('  swarm_init / agent_spawn / task_orchestrate tools.'));
+    output.writeln(output.dim('  The roster above is a plan. To run it, use /flo -s in a Claude Code'));
+    output.writeln(output.dim('  session, which starts the agents and tracks them.'));
 
     if (ctx.flags.format === 'json') {
       output.printJson(executionState);
@@ -566,6 +565,9 @@ const statusCommand: Command = {
     // Show different message if no active swarm
     if (!status.hasActiveSwarm) {
       output.writeln(output.warning('No active swarm'));
+      if (status.agents.active > 0) {
+        output.writeln(`Claude Code is running ${status.agents.active} agent(s) outside a swarm.`);
+      }
       output.writeln();
       output.writeln(output.dim('Start a swarm with:'));
       output.writeln(output.dim('  npx moflo swarm init'));
@@ -582,16 +584,16 @@ const statusCommand: Command = {
     output.writeln();
 
     // Agent status
-    output.writeln(output.bold('Agents'));
+    output.writeln(output.bold('Agents run by Claude Code (last 24 hours)'));
     output.printTable({
       columns: [
-        { key: 'status', header: 'Status', width: 12 },
+        { key: 'status', header: 'Status', width: 14 },
         { key: 'count', header: 'Count', width: 10, align: 'right' }
       ],
       data: [
         { status: output.success('Active'), count: status.agents.active },
-        { status: output.warning('Idle'), count: status.agents.idle },
         { status: output.dim('Completed'), count: status.agents.completed },
+        { status: output.warning('Unresponsive'), count: status.agents.unresponsive },
         { status: 'Total', count: status.agents.total }
       ]
     });

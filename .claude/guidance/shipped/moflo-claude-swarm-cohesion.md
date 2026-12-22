@@ -111,6 +111,15 @@ WHEN COMPLETE: Report findings. Coordinator will mark task completed.`,
 })
 ```
 
+**Confirm the dispatch with one `swarm_status` call.** The response keeps two counts apart:
+
+| Field | Counts |
+|-------|--------|
+| `realAgents` | Agents Claude Code ran in the last day: `running`, `finished`, `unresponsive`, and `startedSinceSwarmInit` |
+| `agentCount`, `agentSummary` | Records added by `agent_spawn`, which never starts an agent |
+
+Report the swarm as running only when `realAgents.startedSinceSwarmInit.thisSession` is at least 1. `otherSessions` may be another Claude session's agents: match them against the agents you dispatched before relying on them. `unresponsive` means no stop event and no transcript activity for 30 minutes.
+
 ### Step 5: Update Tasks as Agents Progress
 
 ```javascript

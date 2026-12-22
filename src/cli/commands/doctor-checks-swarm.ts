@@ -43,7 +43,7 @@ const STUB_SWARM_ID_PATTERN = /^swarm-\d+$/;
 
 function summarize(name: string, details: FunctionalCheckDetail[]): FunctionalHealthCheck {
   return summarizeFunctional(name, details, {
-    passSuffix: '(coordinator path verified)',
+    passSuffix: '(records and message routing only; does not run an agent)',
     failFix: SWARM_FAIL_FIX,
   });
 }

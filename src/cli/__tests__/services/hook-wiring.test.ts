@@ -124,7 +124,7 @@ describe('repairHookWiring', () => {
     const hooks = settings.hooks as Record<string, unknown[]>;
     const upsBlocks = hooks.UserPromptSubmit as Array<Record<string, unknown>>;
     expect(upsBlocks).toBeDefined();
-    expect(upsBlocks.length).toBeGreaterThanOrEqual(2);
+    expect(upsBlocks.flatMap(b => b.hooks as unknown[]).length).toBeGreaterThanOrEqual(2);
 
     // Both UserPromptSubmit hooks must be bare-block (no matcher key) so
     // Claude Code fires them on every prompt regardless of tool name.

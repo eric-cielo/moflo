@@ -22,6 +22,7 @@ import {
 } from './swarm-scale-handler.js';
 import { findProjectRoot } from '../services/project-root.js';
 import { MOFLO_DIR } from '../services/moflo-paths.js';
+import { findLiveAgentsRoot, readLiveAgents, summarizeLiveAgents } from '../services/live-agents.js';
 import type {
   ConsensusAlgorithm,
   TopologyType,
@@ -39,6 +40,12 @@ const TOPOLOGY_MAP: Record<string, TopologyType> = {
   'hierarchical-mesh': 'hybrid',
   hybrid: 'hybrid',
 };
+
+/** `includeAgents` lists every unfinished real agent, and this many finished ones. */
+const MAX_FINISHED_AGENTS_LISTED = 50;
+
+/** Latest `swarm_init` call. The coordinator keeps its first start time when re-initialized. */
+let lastSwarmInitMs: number | null = null;
 
 interface ConsensusMapping {
   algorithm: ConsensusAlgorithm;
@@ -125,6 +132,7 @@ export const swarmTools: MCPTool[] = [
           } satisfies Partial<CoordinatorConfig>);
 
       const state = coordinator.getState();
+      lastSwarmInitMs = Date.now();
 
       return {
         success: true,
@@ -147,13 +155,13 @@ export const swarmTools: MCPTool[] = [
   },
   {
     name: 'swarm_status',
-    description: 'Get live swarm status from the coordinator (agent + task counts, topology, metrics)',
+    description: 'Get swarm status. `realAgents` counts agents Claude Code actually ran in the last day; `agentCount` and `agentSummary` count agents registered with agent_spawn, which does not start one.',
     category: 'swarm',
     inputSchema: {
       type: 'object',
       properties: {
         swarmId: { type: 'string', description: 'Swarm ID' },
-        includeAgents: { type: 'boolean', description: 'Include live agent list' },
+        includeAgents: { type: 'boolean', description: 'Include the registered and real agent lists' },
         includeMetrics: { type: 'boolean', description: 'Include coordinator metrics' },
         includeTopology: { type: 'boolean', description: 'Include topology state' },
       },
@@ -181,6 +189,13 @@ export const swarmTools: MCPTool[] = [
         terminated: counts.terminated,
       };
 
+      const liveAgents = readLiveAgents(findLiveAgentsRoot());
+      const swarmStartMs = lastSwarmInitMs ?? state.startedAt?.getTime() ?? Infinity;
+      const sinceInit = liveAgents.filter(a => Date.parse(a.startedAt) >= swarmStartMs);
+      // Claude Code can change the session id (after /clear) while this server
+      // keeps the old one, so agents from other ids are reported, not dropped.
+      const thisSession = sinceInit.filter(a => a.sessionId === process.env.CLAUDE_CODE_SESSION_ID).length;
+
       const response: Record<string, unknown> = {
         swarmId: state.id.id,
         status: state.status,
@@ -188,6 +203,10 @@ export const swarmTools: MCPTool[] = [
         agentCount: allAgents.length,
         taskCount: allTasks.length,
         agentSummary,
+        realAgents: {
+          ...summarizeLiveAgents(liveAgents),
+          startedSinceSwarmInit: { thisSession, otherSessions: sinceInit.length - thisSession },
+        },
         health: state.status === 'running' ? 'healthy' : 'degraded',
         uptime: metrics.uptime,
         startedAt: state.startedAt?.toISOString(),
@@ -202,6 +221,10 @@ export const swarmTools: MCPTool[] = [
           health: a.health,
           workload: a.workload,
         }));
+        const finished = liveAgents.filter(a => a.status === 'finished');
+        const listed = new Set(finished.slice(0, MAX_FINISHED_AGENTS_LISTED));
+        response.realAgentList = liveAgents.filter(a => a.status !== 'finished' || listed.has(a));
+        response.realAgentsNotListed = finished.length - listed.size;
       }
 
       if (input.includeMetrics) {

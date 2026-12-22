@@ -218,6 +218,9 @@ export const REQUIRED_HOOK_WIRING: ReadonlyArray<{ event: string; pattern: strin
   // discriminator — same convention as gate-hook subcommands like record-test-run.
   { event: 'UserPromptSubmit', pattern: 'meditate-detect' },
   { event: 'Stop', pattern: 'meditate-scrape' },
+  // Record the agents Claude Code really runs, for swarm_status.
+  { event: 'SubagentStart', pattern: 'record-agent-start' },
+  { event: 'SubagentStop', pattern: 'record-agent-stop' },
 ];
 
 /**
@@ -290,6 +293,8 @@ export const HOOK_ENTRY_MAP: Record<string, HookEntryMapping> = {
   // UserPromptSubmit/Stop entries.
   'meditate-detect':          { event: 'UserPromptSubmit', matcher: '',                           hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/scripts/meditate-capture.mjs" meditate-detect', timeout: HOOK_TIMEOUT_SECONDS.default } },
   'meditate-scrape':          { event: 'Stop',             matcher: '',                           hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/scripts/meditate-capture.mjs" meditate-scrape', timeout: HOOK_TIMEOUT_SECONDS.default } },
+  'record-agent-start':       { event: 'SubagentStart',    matcher: '',                           hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/agent-tracker.cjs" record-agent-start', timeout: HOOK_TIMEOUT_SECONDS.default } },
+  'record-agent-stop':        { event: 'SubagentStop',     matcher: '',                           hook: { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/helpers/agent-tracker.cjs" record-agent-stop', timeout: HOOK_TIMEOUT_SECONDS.default } },
 };
 
 export interface RepairResult {
@@ -322,7 +327,7 @@ export function repairHookWiring(settings: Record<string, unknown>): RepairResul
 
     // If the matcher already has an entry, append the hook; otherwise add a new matcher block
     const existing = eventArray.find(
-      (block) => block.matcher === entry.matcher,
+      (block) => (block.matcher ?? '') === entry.matcher,
     ) as Record<string, unknown> | undefined;
 
     if (existing) {
@@ -499,7 +504,7 @@ export const MATCHER_REWRITE_RULES: ReadonlyArray<MatcherRewriteRule> = [
 
 /** Scripts moflo ships into `.claude/`. Hooks running anything else are the consumer's. */
 const MOFLO_HOOK_SCRIPTS: ReadonlySet<string> = new Set([
-  'gate.cjs', 'gate-hook.mjs', 'hook-handler.cjs', 'prompt-hook.mjs', 'subagent-start.cjs',
+  'gate.cjs', 'gate-hook.mjs', 'hook-handler.cjs', 'prompt-hook.mjs', 'subagent-start.cjs', 'agent-tracker.cjs',
   'auto-memory-hook.mjs', 'session-start-launcher.mjs', 'session-continuity.mjs', 'meditate-capture.mjs',
 ]);
 

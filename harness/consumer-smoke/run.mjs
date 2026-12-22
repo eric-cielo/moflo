@@ -135,6 +135,7 @@ async function main() {
       () => check.spellScheduleStrictCron(consumerDir),
       () => check.mcpTools(consumerDir),
       () => check.memoryTraversalProtocol(consumerDir),
+      () => check.agentTracking(consumerDir),
       () => check.moflodbBridge(consumerDir),
       () => check.floSearch(consumerDir),
       () => check.hooks(consumerDir),
