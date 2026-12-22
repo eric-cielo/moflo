@@ -336,19 +336,10 @@ flo task list
 flo hooks list
 ```
 
-**Expected**: Shows all 26 registered hooks.
-**Status**: PASS — All 26 hooks listed (Enabled: No is the internal state — hooks are activated via settings.json)
+**Expected**: Shows all 24 registered hooks.
+**Status**: PASS — All 24 hooks listed (Enabled: No is the internal state — hooks are activated via settings.json)
 
-### 8b. Hooks Route
-
-```bash
-flo hooks route --task "add user authentication"
-```
-
-**Expected**: Returns agent recommendation with confidence score.
-**Status**: PASS — Recommended `security-architect` at 78% confidence via HNSW semantic matching
-
-### 8c. Neural Status
+### 8b. Neural Status
 
 ```bash
 flo neural status
@@ -474,7 +465,7 @@ The Skill tool's `$ARGUMENTS` placeholder substitution was observed to fail inte
 - Agent spawn/list/stop
 - Task create/list
 - Config show/list
-- Hooks list and intelligent routing
+- Hooks list
 - Neural status reporting
 - Session list
 - /flo skill (all 5 modes: research, ticket-update, ticket-create, normal-full, epic)

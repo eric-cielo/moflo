@@ -51,27 +51,7 @@ export interface GuidanceResult {
   }>;
   context: string;
   recommendations: string[];
-  agentSuggestion?: {
-    agent: string;
-    confidence: number;
-    reasoning: string;
-  };
   searchTimeMs: number;
-}
-
-/**
- * Agent routing result
- */
-export interface RoutingResult {
-  agent: string;
-  confidence: number;
-  alternatives: Array<{ agent: string; confidence: number }>;
-  reasoning: string;
-  historicalPerformance?: {
-    successRate: number;
-    avgQuality: number;
-    taskCount: number;
-  };
 }
 
 /**
@@ -127,20 +107,6 @@ const DEFAULT_CONFIG: ReasoningBankConfig = {
   dedupThreshold: 0.95,
   dbPath: `${MOFLO_DIR}/${MEMORY_DB_FILE}`,
   useMockEmbeddings: false,
-};
-
-/**
- * Agent mapping for routing — keys must match agents shipped in .claude/agents/
- * (or the canonical AgentType union).
- */
-const AGENT_PATTERNS: Record<string, RegExp> = {
-  'security-auditor': /security|auth|cve|vuln|encrypt|password|token/i,
-  'tester': /test|spec|mock|coverage|tdd|assert/i,
-  'architect': /architect|design|ddd|domain|refactor|struct|perf|optim|fast|memory|cache|speed|slow/i,
-  'coordinator': /swarm|agent|coordinate|orchestrat|parallel|hive/i,
-  'researcher': /memory|agentdb|hnsw|vector|embedding|recall|persist/i,
-  'coder': /fix|bug|implement|create|add|build|error|code/i,
-  'reviewer': /review|quality|lint|check|audit/i,
 };
 
 /**
@@ -509,65 +475,11 @@ export class ReasoningBank extends EventEmitter {
       }
     }
 
-    // Agent suggestion
-    const agentSuggestion = this.suggestAgent(query);
-
     return {
       patterns,
       context: contextParts.join('\n'),
       recommendations: recommendations.slice(0, 5),
-      agentSuggestion,
       searchTimeMs: performance.now() - startTime,
-    };
-  }
-
-  /**
-   * Route task to optimal agent based on learned patterns
-   */
-  async routeTask(task: string): Promise<RoutingResult> {
-    await this.ensureInitialized();
-
-    const suggestion = this.suggestAgent(task);
-
-    // Get historical performance from patterns
-    const taskPatterns = await this.searchPatterns(task, 10);
-    const agentPerformance = new Map<string, { success: number; total: number; quality: number }>();
-
-    for (const { pattern } of taskPatterns) {
-      const agent = pattern.metadata.agent as string || 'coder';
-      const perf = agentPerformance.get(agent) || { success: 0, total: 0, quality: 0 };
-      perf.total++;
-      perf.success += pattern.successCount / Math.max(pattern.usageCount, 1);
-      perf.quality += pattern.quality;
-      agentPerformance.set(agent, perf);
-    }
-
-    // Calculate historical performance for suggested agent
-    const historicalPerf = agentPerformance.get(suggestion.agent);
-    const historicalPerformance = historicalPerf
-      ? {
-          successRate: historicalPerf.success / historicalPerf.total,
-          avgQuality: historicalPerf.quality / historicalPerf.total,
-          taskCount: historicalPerf.total,
-        }
-      : undefined;
-
-    // Build alternatives
-    const alternatives = Object.entries(AGENT_PATTERNS)
-      .filter(([agent]) => agent !== suggestion.agent)
-      .map(([agent, pattern]) => ({
-        agent,
-        confidence: pattern.test(task) ? 85 : 60,
-      }))
-      .sort((a, b) => b.confidence - a.confidence)
-      .slice(0, 3);
-
-    return {
-      agent: suggestion.agent,
-      confidence: suggestion.confidence,
-      alternatives,
-      reasoning: suggestion.reasoning,
-      historicalPerformance,
     };
   }
 
@@ -920,27 +832,6 @@ export class ReasoningBank extends EventEmitter {
     }
 
     return domains;
-  }
-
-  private suggestAgent(task: string): { agent: string; confidence: number; reasoning: string } {
-    let bestAgent = 'coder';
-    let bestConfidence = 70;
-    let reasoning = 'Default agent for general tasks';
-
-    for (const [agent, pattern] of Object.entries(AGENT_PATTERNS)) {
-      if (pattern.test(task)) {
-        const matches = task.match(pattern);
-        const confidence = 85 + (matches ? Math.min(matches.length * 5, 13) : 0);
-
-        if (confidence > bestConfidence) {
-          bestAgent = agent;
-          bestConfidence = confidence;
-          reasoning = `Task matches ${agent} patterns`;
-        }
-      }
-    }
-
-    return { agent: bestAgent, confidence: bestConfidence, reasoning };
   }
 
   private calculateQuality(pattern: GuidancePattern): number {

@@ -1,6 +1,6 @@
 ---
 name: "system-architect"
-description: "Expert agent for system architecture design, patterns, and high-level technical decisions"
+description: Designs systems before they are built. Use for choosing between architectures, defining service boundaries and data flow, and recording technical decisions.
 color: "purple"
 ---
 

@@ -200,59 +200,6 @@ describe('ReasoningBank', () => {
 
       expect(guidance.context.toLowerCase()).toContain('testing');
     });
-
-    it('should include agent suggestion', async () => {
-      const guidance = await reasoningBank.generateGuidance({
-        event: 'pre-route' as any,
-        timestamp: new Date(),
-        routing: { task: 'Implement caching layer' },
-      });
-
-      expect(guidance.agentSuggestion).toBeDefined();
-      expect(guidance.agentSuggestion?.agent).toBeDefined();
-      expect(guidance.agentSuggestion?.confidence).toBeGreaterThan(0);
-    });
-  });
-
-  describe('routeTask', () => {
-    beforeEach(async () => {
-      await reasoningBank.initialize();
-    });
-
-    it('should route security tasks to security-auditor', async () => {
-      const result = await reasoningBank.routeTask('Fix authentication vulnerability CVE-2024');
-
-      expect(result.agent).toBe('security-auditor');
-      expect(result.confidence).toBeGreaterThan(80);
-    });
-
-    it('should route testing tasks to tester', async () => {
-      const result = await reasoningBank.routeTask('Write unit tests with mocks');
-
-      expect(result.agent).toBe('tester');
-      expect(result.confidence).toBeGreaterThan(80);
-    });
-
-    it('should route performance tasks to architect', async () => {
-      const result = await reasoningBank.routeTask('Optimize memory usage and cache');
-
-      // Performance work routes to architect (perf is a design concern in moflo)
-      expect(result.agent).toBe('architect');
-      expect(result.confidence).toBeGreaterThan(80);
-    });
-
-    it('should provide alternatives', async () => {
-      const result = await reasoningBank.routeTask('Implement new feature');
-
-      expect(result.alternatives).toBeDefined();
-      expect(result.alternatives.length).toBeGreaterThan(0);
-    });
-
-    it('should default to coder for general tasks', async () => {
-      const result = await reasoningBank.routeTask('Update the readme file');
-
-      expect(result.agent).toBe('coder');
-    });
   });
 
   describe('recordOutcome', () => {

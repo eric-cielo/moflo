@@ -1,6 +1,6 @@
 ---
 name: test-long-runner
-description: Test agent that can run for 30+ minutes on complex tasks
+description: Works through one large task for 30 minutes or more. Use for a full-codebase audit, an exhaustive written report, or other work too long for a normal agent.
 ---
 
 ## Operating context (moflo)

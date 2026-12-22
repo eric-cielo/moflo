@@ -52,8 +52,18 @@ describe('checkMofloYamlCompliance', () => {
     const result = await checkMofloYamlCompliance(root);
     expect(result.status).toBe('warn');
     expect(result.message).toContain('Missing sections');
-    expect(result.message).toContain('model_routing');
+    expect(result.message).toContain('status_line');
     expect(result.fix).toMatch(/yaml-upgrader|moflo init/);
+  });
+
+  it('passes an older file and says which settings can go (#1551)', async () => {
+    ensureMofloYamlExists(root);
+    expect((await checkMofloYamlCompliance(root)).message).not.toContain('safe to delete');
+
+    fs.appendFileSync(path.join(root, 'moflo.yaml'), '\nmodels:\n  default: opus\nmodel_routing:\n  enabled: true\n');
+    const result = await checkMofloYamlCompliance(root);
+    expect(result.status).toBe('pass');
+    expect(result.message).toContain('safe to delete: models, model_routing');
   });
 
   it('returns a name that matches the registered diagnostic alias', async () => {

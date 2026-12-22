@@ -273,10 +273,9 @@ memory:
 hooks:
   pre_edit: true               # Track file edits for learning
   post_edit: true              # Record edit outcomes, train neural patterns
-  pre_task: true               # Get agent routing before task spawn
+  pre_task: true               # Record task start
   post_task: true              # Record task results for learning
   gate: ${gates}                   # Spell gate enforcement (memory-first, task-create-first)
-  route: true                  # Intelligent task routing on each prompt
   stop_hook: ${stopHook}              # Session-end persistence and metric export
   session_restore: true        # Restore session state on start
   notification: true           # Hook into Claude Code notifications
@@ -336,28 +335,6 @@ status_line:
   show_context: true      # Context-window % used; hides until Claude Code reports it
   show_swarm: true
   show_mcp: true
-
-# Model preferences (haiku, sonnet, opus)
-# These are static fallbacks. When model_routing.enabled is true (default),
-# the dynamic router takes precedence based on task complexity.
-models:
-  default: opus        # Model for general tasks (kept high for unknowns)
-  research: sonnet     # Model for research/exploration agents
-  review: sonnet       # Code review never needs opus reasoning
-  test: sonnet         # Model for test-writing agents
-
-# Intelligent model routing (auto-selects haiku/sonnet/opus per task)
-# When enabled, overrides the static model preferences above
-# by analyzing task complexity and routing to the cheapest capable model.
-model_routing:
-  enabled: true                    # Set to false to pin to the static models above
-  confidence_threshold: 0.85       # Min confidence before escalating to a more capable model
-  cost_optimization: true          # Prefer cheaper models when confidence is high
-  circuit_breaker: true            # Penalize models that fail repeatedly
-  # Per-agent overrides (set to "inherit" to use routing, or a specific model to pin)
-  # agent_overrides:
-  #   security-architect: opus     # Always use opus for security
-  #   researcher: sonnet           # Pin research to sonnet
 `;
 }
 
@@ -411,9 +388,24 @@ export const REQUIRED_TOP_LEVEL_SECTIONS = [
   'mcp',
   'sandbox',
   'status_line',
-  'models',
-  'model_routing',
 ] as const;
+
+/**
+ * Settings moflo no longer reads (#1551). Harmless in an existing file, so they
+ * are reported for the user to delete rather than removed for them.
+ */
+const RETIRED_SETTINGS: ReadonlyArray<[string, RegExp]> = [
+  ['models', /^models[ \t]*:/m],
+  ['model_routing', /^(?:model_routing|modelRouting)[ \t]*:/m],
+  // The `route` key inside the `hooks:` block only: the block runs until the
+  // next line that starts in column one with something other than a comment.
+  ['hooks.route', /^hooks[ \t]*:[^\n]*\n(?:(?:[ \t][^\n]*|#[^\n]*|\r?)\n)*?[ \t]+route[ \t]*:/m],
+];
+
+/** Names of the retired settings a moflo.yaml still has. */
+export function findRetiredSettings(content: string): string[] {
+  return RETIRED_SETTINGS.filter(([, re]) => re.test(content)).map(([name]) => name);
+}
 
 // Precompiled at module load — validateMofloYaml can run from doctor probes
 // or session-start hot paths, neither of which should rebuild N regexes per call.
@@ -431,6 +423,8 @@ export interface YamlValidationResult {
   valid: boolean;
   issues: YamlValidationIssue[];
   missingSections: string[];
+  /** Settings moflo no longer reads. They do not make the file invalid. */
+  retiredSettings: string[];
 }
 
 /**
@@ -446,6 +440,7 @@ export function validateMofloYaml(yamlPath: string): YamlValidationResult {
     valid: false,
     issues: [],
     missingSections: [],
+    retiredSettings: [],
   };
 
   if (!fs.existsSync(yamlPath)) {
@@ -466,6 +461,8 @@ export function validateMofloYaml(yamlPath: string): YamlValidationResult {
     result.issues.push({ kind: 'empty', detail: 'file is empty' });
     return result;
   }
+
+  result.retiredSettings = findRetiredSettings(content);
 
   for (const [section, re] of SECTION_REGEXES) {
     if (!re.test(content)) result.missingSections.push(section);

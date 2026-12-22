@@ -79,10 +79,6 @@ export function generateSettings(options: InitOptions): object {
       arch: platform.arch,
       shell: platform.shell,
     },
-    modelPreferences: {
-      default: 'opus',
-      routing: 'haiku',
-    },
     swarm: {
       topology: options.runtime.topology,
       maxAgents: options.runtime.maxAgents,

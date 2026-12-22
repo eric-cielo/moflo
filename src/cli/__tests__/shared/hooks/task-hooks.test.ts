@@ -31,41 +31,16 @@ describe('TaskHooksManager', () => {
       expect(hooks.some(h => h.name === 'task-hooks:pre-task')).toBe(true);
     });
 
-    it('should analyze task and suggest agents for coding task', async () => {
+    it('records the task without choosing an agent (#1551)', async () => {
       const result = await taskManager.executePreTask(
         'task-123',
-        'Implement user authentication feature'
+        'Fix security vulnerability in authentication and write tests'
       );
 
       expect(result.success).toBe(true);
-      expect(result.suggestedAgents).toBeDefined();
-      expect(result.suggestedAgents!.length).toBeGreaterThan(0);
-      expect(result.suggestedAgents![0].type).toBe('coder');
-      expect(result.suggestedAgents![0].confidence).toBeGreaterThan(0);
-    });
-
-    it('should suggest security-auditor for security tasks', async () => {
-      const result = await taskManager.executePreTask(
-        'task-456',
-        'Fix security vulnerability in authentication'
-      );
-
-      expect(result.success).toBe(true);
-      expect(result.suggestedAgents).toBeDefined();
-      const securityAgent = result.suggestedAgents!.find(a => a.type === 'security-auditor');
-      expect(securityAgent).toBeDefined();
-    });
-
-    it('should suggest tester for test-related tasks', async () => {
-      const result = await taskManager.executePreTask(
-        'task-789',
-        'Write unit tests for user service'
-      );
-
-      expect(result.success).toBe(true);
-      expect(result.suggestedAgents).toBeDefined();
-      const testerAgent = result.suggestedAgents!.find(a => a.type === 'tester');
-      expect(testerAgent).toBeDefined();
+      expect(result.risks).toContain('Task involves security-sensitive operations');
+      expect(result).not.toHaveProperty('suggestedAgents');
+      expect(JSON.stringify(result)).not.toMatch(/security-auditor|tester/);
     });
 
     it('should estimate complexity based on task description', async () => {

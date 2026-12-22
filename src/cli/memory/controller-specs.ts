@@ -23,7 +23,6 @@ import { mutationGuardSpec } from './controllers/mutation-guard.js';
 import { attestationLogSpec } from './controllers/attestation-log.js';
 import { batchOperationsSpec } from './controllers/batch-operations.js';
 import { contextSynthesizerSpec } from './controllers/context-synthesizer.js';
-import { semanticRouterSpec } from './controllers/semantic-router.js';
 import { hierarchicalMemorySpec } from './controllers/hierarchical-memory.js';
 import { memoryConsolidationSpec } from './controllers/memory-consolidation.js';
 import { hybridSearchSpec, agentMemoryScopeSpec } from './controllers/placeholder-specs.js';
@@ -48,7 +47,6 @@ export const CONTROLLER_SPECS: readonly ControllerSpec[] = [
   causalGraphSpec,
   learningSystemSpec,
   nightlyLearnerSpec,
-  semanticRouterSpec,
   // Level 5 — advanced services
   contextSynthesizerSpec,
 ];

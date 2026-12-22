@@ -71,7 +71,6 @@ vi.mock('../memory/memory-bridge.js', () => ({
   bridgeSearchPatterns: vi.fn(async () => ({ results: [] })),
   bridgeRecordFeedback: vi.fn(async () => ({ success: true })),
   bridgeRecordCausalEdge: vi.fn(async () => ({ success: true })),
-  bridgeRouteTask: vi.fn(async () => ({ route: 'general', confidence: 0.5, agents: ['coder'] })),
   bridgeSessionStart: vi.fn(async () => ({ success: true })),
   bridgeSessionEnd: vi.fn(async () => ({ success: true })),
   bridgeHierarchicalStore: vi.fn(async () => ({ success: true })),
@@ -79,7 +78,6 @@ vi.mock('../memory/memory-bridge.js', () => ({
   bridgeConsolidate: vi.fn(async () => ({ success: true })),
   bridgeBatchOperation: vi.fn(async () => ({ success: true })),
   bridgeContextSynthesize: vi.fn(async () => ({ success: true })),
-  bridgeSemanticRoute: vi.fn(async () => ({ route: null })),
 }));
 
 // Mock memory-initializer
@@ -110,23 +108,6 @@ vi.mock('../memory/intelligence.js', () => ({
   })),
   initializeIntelligence: vi.fn(async () => {}),
   benchmarkAdaptation: vi.fn(() => ({ avgMs: 0.01, minMs: 0.005, maxMs: 0.02, targetMet: true })),
-}));
-
-// Mock movector modules
-vi.mock('../movector/model-router.js', () => ({
-  getModelRouter: vi.fn(() => ({ route: async () => ({ model: 'sonnet', routedBy: 'router' }) })),
-  staticFallbackChain: (primary: string) =>
-    ['opus', 'sonnet', 'haiku'].filter((m) => m !== primary),
-}));
-
-vi.mock('../movector/enhanced-model-router.js', () => ({
-  getEnhancedModelRouter: vi.fn(() => ({
-    route: async () => ({ tier: 2, model: 'sonnet', canSkipLLM: false }),
-  })),
-}));
-
-vi.mock('../movector/moe-router.js', () => ({
-  getMoERouter: vi.fn(async () => null),
 }));
 
 vi.mock('../memory/sona-optimizer.js', () => ({
@@ -230,7 +211,7 @@ describe('MCP Tools Deep Test Suite', () => {
       // the audit-700.mjs corpus check before adding to ALL_MODULES.
       const minCounts: Record<string, number> = {
         'agent-tools': 6,
-        'moflodb-tools': 15,
+        'moflodb-tools': 13,
         'hive-mind-tools': 11,
         'memory-tools': 6,
         'neural-tools': 3,
@@ -669,12 +650,6 @@ describe('MCP Tools Deep Test Suite', () => {
       const tool = moflodbTools.find(t => t.name === 'moflodb_causal-edge')!;
       const result: any = await tool.handler({});
       expect(result.success).toBe(false);
-    });
-
-    it('moflodb_route requires task param', async () => {
-      const tool = moflodbTools.find(t => t.name === 'moflodb_route')!;
-      const result: any = await tool.handler({});
-      expect(result.error).toContain('task is required');
     });
 
     it('moflodb_batch validates entries array', async () => {

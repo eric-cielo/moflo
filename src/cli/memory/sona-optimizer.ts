@@ -1,16 +1,15 @@
 /**
  * SONA (Self-Optimizing Neural Architecture) Optimizer
  *
- * Processes trajectory outcomes to learn optimal routing patterns.
- * Integrates with Q-learning router and persistence layer.
+ * Processes trajectory outcomes into patterns of which agent handled which
+ * kind of task, and how well.
  *
  * Features:
  * - Processes trajectory outcomes from the spell-engine trajectory pipeline
  * - Extracts keywords from tasks for pattern matching
- * - Maintains learned routing patterns with confidence scoring
+ * - Maintains learned patterns with confidence scoring
  * - Persists patterns to .moflo/neural/sona-patterns.json
  *   (legacy fallback read: .swarm/sona-patterns.json)
- * - Integrates with Q-learning router for combined routing
  *
  * @module v3/cli/memory/sona-optimizer
  */
@@ -62,24 +61,6 @@ export interface LearnedPattern {
 }
 
 /**
- * Routing suggestion result
- */
-export interface RoutingSuggestion {
-  /** Recommended agent */
-  agent: string;
-  /** Confidence in recommendation (0-1) */
-  confidence: number;
-  /** Whether Q-learning was used */
-  usedQLearning: boolean;
-  /** Source of recommendation */
-  source: 'sona-pattern' | 'q-learning' | 'keyword-match' | 'default';
-  /** Alternative agents with scores */
-  alternatives: Array<{ agent: string; score: number }>;
-  /** Matched keywords */
-  matchedKeywords?: string[];
-}
-
-/**
  * SONA optimizer statistics
  */
 export interface SONAStats {
@@ -93,8 +74,6 @@ export interface SONAStats {
   trajectoriesProcessed: number;
   /** Average confidence of patterns */
   avgConfidence: number;
-  /** Q-learning integration status */
-  qLearningEnabled: boolean;
   /** Time of last learning update */
   lastUpdate: number | null;
 }
@@ -128,22 +107,6 @@ const CONFIDENCE_INCREMENT = 0.1;
 const CONFIDENCE_DECREMENT = 0.15;
 const DECAY_RATE = 0.01; // Per day
 const MAX_PATTERNS = 1000;
-
-/**
- * Common agent types for routing
- */
-const AGENT_TYPES = [
-  'coder',
-  'tester',
-  'reviewer',
-  'architect',
-  'researcher',
-  'optimizer',
-  'debugger',
-  'documenter',
-  'security-auditor',
-  'planner',
-];
 
 /**
  * Task keywords for pattern extraction
@@ -196,10 +159,7 @@ const KEYWORD_CATEGORIES: Record<string, string[]> = {
 // ============================================================================
 
 /**
- * SONA Optimizer for adaptive routing based on trajectory outcomes
- *
- * Learns from past task outcomes to improve future routing decisions.
- * Integrates with Q-learning router for hybrid routing strategy.
+ * Learns patterns from trajectory outcomes
  */
 export class SONAOptimizer {
   private patterns: Map<string, LearnedPattern> = new Map();
@@ -208,8 +168,6 @@ export class SONAOptimizer {
   private failedRoutings = 0;
   private lastUpdate: number | null = null;
   private persistencePath: string;
-  private qLearningRouter: any = null;
-  private qLearningEnabled = false;
 
   constructor(options?: { persistencePath?: string }) {
     // Resolve persistencePath lazily here (#1168). When the caller supplies
@@ -226,17 +184,6 @@ export class SONAOptimizer {
   async initialize(): Promise<{ success: boolean; patternsLoaded: number }> {
     // Load persisted patterns
     const loaded = this.loadFromDisk();
-
-    // Try to load Q-learning router lazily
-    try {
-      const { QLearningRouter } = await import('../movector/q-learning-router.js');
-      this.qLearningRouter = new QLearningRouter();
-      await this.qLearningRouter.initialize();
-      this.qLearningEnabled = true;
-    } catch {
-      // Q-learning not available, continue without it
-      this.qLearningEnabled = false;
-    }
 
     return {
       success: true,
@@ -310,12 +257,6 @@ export class SONAOptimizer {
     // Prune old patterns if needed
     this.prunePatterns();
 
-    // Update Q-learning router if available
-    if (this.qLearningRouter) {
-      const reward = success ? 1.0 : -0.5;
-      this.qLearningRouter.update(task, agent, reward);
-    }
-
     // Persist to disk (debounced)
     this.saveToDisk();
 
@@ -324,69 +265,6 @@ export class SONAOptimizer {
       patternKey,
       confidence: pattern.confidence,
       keywordsExtracted: keywords,
-    };
-  }
-
-  /**
-   * Get routing suggestion based on learned patterns
-   */
-  getRoutingSuggestion(task: string): RoutingSuggestion {
-    const keywords = this.extractKeywords(task);
-
-    // Try SONA pattern matching first
-    const sonaResult = this.findBestPatternMatch(keywords);
-    if (sonaResult && sonaResult.confidence >= 0.6) {
-      return {
-        agent: sonaResult.agent,
-        confidence: sonaResult.confidence,
-        usedQLearning: false,
-        source: 'sona-pattern',
-        alternatives: this.getAlternatives(keywords, sonaResult.agent),
-        matchedKeywords: sonaResult.matchedKeywords,
-      };
-    }
-
-    // Try Q-learning router if available
-    if (this.qLearningRouter && this.qLearningEnabled) {
-      try {
-        const decision = this.qLearningRouter.route(task, false);
-        if (decision.confidence >= 0.5) {
-          return {
-            agent: decision.route,
-            confidence: decision.confidence,
-            usedQLearning: true,
-            source: 'q-learning',
-            alternatives: decision.alternatives,
-          };
-        }
-      } catch {
-        // Q-learning failed, continue to fallback
-      }
-    }
-
-    // Fallback to keyword-based heuristic
-    const keywordMatch = this.matchKeywordsToAgent(keywords);
-    if (keywordMatch) {
-      return {
-        agent: keywordMatch.agent,
-        confidence: keywordMatch.confidence,
-        usedQLearning: false,
-        source: 'keyword-match',
-        alternatives: this.getAlternatives(keywords, keywordMatch.agent),
-        matchedKeywords: keywordMatch.matchedKeywords,
-      };
-    }
-
-    // Default fallback
-    return {
-      agent: 'coder',
-      confidence: 0.3,
-      usedQLearning: false,
-      source: 'default',
-      alternatives: [
-        { agent: 'researcher', score: 0.2 },
-        { agent: 'architect', score: 0.15 },
-      ],
     };
   }
 
@@ -405,7 +283,6 @@ export class SONAOptimizer {
       failedRoutings: this.failedRoutings,
       trajectoriesProcessed: this.trajectoriesProcessed,
       avgConfidence: this.patterns.size > 0 ? totalConfidence / this.patterns.size : 0,
-      qLearningEnabled: this.qLearningEnabled,
       lastUpdate: this.lastUpdate,
     };
   }
@@ -450,10 +327,6 @@ export class SONAOptimizer {
     this.successfulRoutings = 0;
     this.failedRoutings = 0;
     this.lastUpdate = null;
-
-    if (this.qLearningRouter) {
-      this.qLearningRouter.reset();
-    }
 
     this.saveToDisk();
   }
@@ -539,111 +412,6 @@ export class SONAOptimizer {
   private createPatternKey(keywords: string[], agent: string): string {
     const sortedKeywords = [...keywords].sort();
     return `${agent}:${sortedKeywords.join('+')}`;
-  }
-
-  /**
-   * Find the best matching pattern for given keywords
-   */
-  private findBestPatternMatch(keywords: string[]): {
-    agent: string;
-    confidence: number;
-    matchedKeywords: string[];
-  } | null {
-    if (keywords.length === 0 || this.patterns.size === 0) {
-      return null;
-    }
-
-    let bestMatch: { agent: string; confidence: number; matchedKeywords: string[] } | null = null;
-    let bestScore = 0;
-
-    for (const pattern of this.patterns.values()) {
-      const matchedKeywords = pattern.keywords.filter(k => keywords.includes(k));
-      const matchRatio = matchedKeywords.length / Math.max(pattern.keywords.length, keywords.length);
-
-      // Combine match ratio with confidence
-      const score = matchRatio * pattern.confidence;
-
-      if (score > bestScore && matchedKeywords.length >= 1) {
-        bestScore = score;
-        bestMatch = {
-          agent: pattern.agent,
-          confidence: pattern.confidence * matchRatio,
-          matchedKeywords,
-        };
-      }
-    }
-
-    return bestMatch;
-  }
-
-  /**
-   * Match keywords to agent using category heuristics
-   */
-  private matchKeywordsToAgent(keywords: string[]): {
-    agent: string;
-    confidence: number;
-    matchedKeywords: string[];
-  } | null {
-    const scores: Record<string, { score: number; matched: string[] }> = {};
-
-    for (const [agent, categoryKeywords] of Object.entries(KEYWORD_CATEGORIES)) {
-      const matched = keywords.filter(k => categoryKeywords.includes(k));
-      if (matched.length > 0) {
-        scores[agent] = {
-          score: matched.length / categoryKeywords.length,
-          matched,
-        };
-      }
-    }
-
-    // Find best scoring agent
-    let bestAgent = '';
-    let bestScore = 0;
-    let bestMatched: string[] = [];
-
-    for (const [agent, data] of Object.entries(scores)) {
-      if (data.score > bestScore) {
-        bestScore = data.score;
-        bestAgent = agent;
-        bestMatched = data.matched;
-      }
-    }
-
-    if (bestAgent && bestScore > 0) {
-      return {
-        agent: bestAgent,
-        confidence: Math.min(0.7, 0.3 + bestScore),
-        matchedKeywords: bestMatched,
-      };
-    }
-
-    return null;
-  }
-
-  /**
-   * Get alternative agent suggestions
-   */
-  private getAlternatives(
-    keywords: string[],
-    excludeAgent: string
-  ): Array<{ agent: string; score: number }> {
-    const alternatives: Array<{ agent: string; score: number }> = [];
-
-    for (const [agent, categoryKeywords] of Object.entries(KEYWORD_CATEGORIES)) {
-      if (agent === excludeAgent) continue;
-
-      const matched = keywords.filter(k => categoryKeywords.includes(k));
-      if (matched.length > 0) {
-        alternatives.push({
-          agent,
-          score: matched.length / Math.max(keywords.length, 1) * 0.5,
-        });
-      }
-    }
-
-    return alternatives
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 3);
   }
 
   /**
@@ -832,14 +600,6 @@ export async function processTrajectory(outcome: TrajectoryOutcome): Promise<{
 }
 
 /**
- * Get routing suggestion (convenience function)
- */
-export async function getSuggestion(task: string): Promise<RoutingSuggestion> {
-  const optimizer = await getSONAOptimizer();
-  return optimizer.getRoutingSuggestion(task);
-}
-
-/**
  * Get SONA statistics (convenience function)
  */
 export async function getSONAStats(): Promise<SONAStats> {
@@ -852,6 +612,5 @@ export default {
   getSONAOptimizer,
   resetSONAOptimizer,
   processTrajectory,
-  getSuggestion,
   getSONAStats,
 };

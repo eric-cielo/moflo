@@ -1,6 +1,6 @@
 ---
 name: analyst
-description: "Advanced code quality analysis agent for comprehensive code reviews and improvements"
+description: Measures how a whole subsystem performs and holds together. Use for finding performance bottlenecks, mapping dependencies and coupling, and ranking technical debt across many files.
 color: indigo
 ---
 

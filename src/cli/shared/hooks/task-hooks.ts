@@ -18,11 +18,9 @@ import { HookRegistry } from './registry.js';
 import { generateId } from '../utils/id.js';
 
 /**
- * Pre-task hook result with agent suggestions
+ * Pre-task hook result
  */
 export interface PreTaskHookResult extends HookResult {
-  /** Suggested agents for the task */
-  suggestedAgents?: AgentSuggestion[];
   /** Task complexity estimation */
   complexity?: 'low' | 'medium' | 'high';
   /** Estimated duration in milliseconds */
@@ -47,20 +45,6 @@ export interface PostTaskHookResult extends HookResult {
   patternId?: string;
   /** Trajectory ID for ReasoningBank */
   trajectoryId?: string;
-}
-
-/**
- * Agent suggestion for task routing
- */
-export interface AgentSuggestion {
-  /** Agent type */
-  type: string;
-  /** Confidence score (0-1) */
-  confidence: number;
-  /** Reason for suggestion */
-  reason: string;
-  /** Capabilities relevant to this task */
-  capabilities?: string[];
 }
 
 /**
@@ -121,7 +105,6 @@ interface TaskStore {
   description: string;
   startTime: number;
   metadata?: Record<string, unknown>;
-  suggestedAgents?: AgentSuggestion[];
 }
 
 /**
@@ -143,7 +126,7 @@ export class TaskHooksManager {
    * Register default task hooks
    */
   private registerDefaultHooks(): void {
-    // Pre-task hook for agent suggestion
+    // Pre-task hook for complexity and risk analysis
     this.registry.register(
       HookEvent.PreTaskExecute,
       this.handlePreTask.bind(this),
@@ -177,10 +160,8 @@ export class TaskHooksManager {
       metadata: task.metadata,
     };
 
-    // Analyze task and suggest agents
     const analysis = await this.analyzeTask(task);
 
-    taskStore.suggestedAgents = analysis.suggestedAgents;
     this.activeTasks.set(task.id, taskStore);
 
     // Store patterns for this task
@@ -190,7 +171,6 @@ export class TaskHooksManager {
 
     return {
       success: true,
-      suggestedAgents: analysis.suggestedAgents,
       complexity: analysis.complexity,
       estimatedDuration: analysis.estimatedDuration,
       patterns: analysis.patterns,
@@ -201,7 +181,6 @@ export class TaskHooksManager {
           ...task,
           metadata: {
             ...task.metadata,
-            suggestedAgents: analysis.suggestedAgents.map(a => a.type),
             complexity: analysis.complexity,
           },
         },
@@ -256,10 +235,9 @@ export class TaskHooksManager {
   }
 
   /**
-   * Analyze task for agent suggestions and patterns
+   * Estimate a task's complexity and risks
    */
   private async analyzeTask(task: TaskInfo): Promise<{
-    suggestedAgents: AgentSuggestion[];
     complexity: 'low' | 'medium' | 'high';
     estimatedDuration: number;
     patterns: TaskPattern[];
@@ -268,97 +246,9 @@ export class TaskHooksManager {
   }> {
     const description = task.description.toLowerCase();
 
-    // Pattern-based agent suggestion
-    const suggestedAgents: AgentSuggestion[] = [];
     const patterns: TaskPattern[] = [];
     const risks: string[] = [];
     const recommendations: string[] = [];
-
-    // Analyze task keywords for agent routing
-    const agentPatterns: Array<{
-      keywords: string[];
-      agent: string;
-      capabilities: string[];
-    }> = [
-      {
-        keywords: ['implement', 'code', 'create', 'build', 'develop', 'write'],
-        agent: 'coder',
-        capabilities: ['code-generation', 'implementation', 'debugging'],
-      },
-      {
-        keywords: ['test', 'spec', 'coverage', 'unit', 'integration'],
-        agent: 'tester',
-        capabilities: ['unit-testing', 'integration-testing', 'coverage-analysis'],
-      },
-      {
-        keywords: ['review', 'check', 'audit', 'analyze'],
-        agent: 'reviewer',
-        capabilities: ['code-review', 'quality-analysis', 'best-practices'],
-      },
-      {
-        keywords: ['research', 'investigate', 'explore', 'study'],
-        agent: 'researcher',
-        capabilities: ['research', 'analysis', 'documentation'],
-      },
-      {
-        keywords: ['security', 'vulnerability', 'cve', 'threat'],
-        agent: 'security-auditor',
-        capabilities: ['security-analysis', 'vulnerability-detection', 'threat-modeling'],
-      },
-      {
-        keywords: ['performance', 'optimize', 'speed', 'memory', 'profile', 'benchmark'],
-        agent: 'reviewer',
-        capabilities: ['performance-optimization', 'profiling', 'benchmarking'],
-      },
-      {
-        keywords: ['architect', 'design', 'structure', 'pattern'],
-        agent: 'architect',
-        capabilities: ['architecture-design', 'pattern-application', 'system-design'],
-      },
-      {
-        keywords: ['storage', 'database', 'cache', 'persistence'],
-        agent: 'researcher',
-        capabilities: ['memory-management', 'data-persistence', 'caching'],
-      },
-      {
-        keywords: ['swarm', 'coordinate', 'orchestrate', 'agent', 'hive'],
-        agent: 'coordinator',
-        capabilities: ['swarm-coordination', 'agent-orchestration', 'distributed-systems'],
-      },
-    ];
-
-    // Score each agent based on keyword matches
-    for (const pattern of agentPatterns) {
-      let matchCount = 0;
-      for (const keyword of pattern.keywords) {
-        if (description.includes(keyword)) {
-          matchCount++;
-        }
-      }
-
-      if (matchCount > 0) {
-        const confidence = Math.min(0.3 + matchCount * 0.2, 0.95);
-        suggestedAgents.push({
-          type: pattern.agent,
-          confidence,
-          reason: `Matched keywords: ${pattern.keywords.filter(k => description.includes(k)).join(', ')}`,
-          capabilities: pattern.capabilities,
-        });
-      }
-    }
-
-    // Sort by confidence
-    suggestedAgents.sort((a, b) => b.confidence - a.confidence);
-
-    // If no matches, default to coder
-    if (suggestedAgents.length === 0) {
-      suggestedAgents.push({
-        type: 'coder',
-        confidence: 0.5,
-        reason: 'Default agent for unclassified tasks',
-        capabilities: ['code-generation', 'implementation'],
-      });
-    }
 
     // Estimate complexity based on description length and keywords
     let complexity: 'low' | 'medium' | 'high' = 'medium';
@@ -404,15 +294,11 @@ export class TaskHooksManager {
     if (complexity === 'high') {
       recommendations.push('Consider breaking this task into smaller subtasks');
     }
-    if (suggestedAgents.length > 1) {
-      recommendations.push('Consider using multiple agents for better coverage');
-    }
     if (risks.length > 0) {
       recommendations.push('Review risks before proceeding');
     }
 
     return {
-      suggestedAgents,
       complexity,
       estimatedDuration,
       patterns,

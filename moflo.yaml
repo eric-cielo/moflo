@@ -78,10 +78,9 @@ memory:
 hooks:
   pre_edit: true               # Track file edits for learning
   post_edit: true              # Record edit outcomes, train neural patterns
-  pre_task: true               # Get agent routing before task spawn
+  pre_task: true               # Record task start
   post_task: true              # Record task results for learning
   gate: true                   # Spell gate enforcement (memory-first, task-create-first)
-  route: true                  # Intelligent task routing on each prompt
   stop_hook: true              # Session-end persistence and metric export
   session_restore: true        # Restore session state on start
   notification: true           # Hook into Claude Code notifications
@@ -101,28 +100,6 @@ status_line:
   show_session: true
   show_swarm: true
   show_mcp: true
-
-# Model preferences (haiku, sonnet, opus)
-# These are static fallbacks. When model_routing.enabled is true (default),
-# the dynamic router takes precedence based on task complexity.
-models:
-  default: opus        # Model for general tasks (kept high for unknowns)
-  research: sonnet     # Model for research/exploration agents
-  review: sonnet       # Code review never needs opus reasoning
-  test: sonnet         # Model for test-writing agents
-
-# Intelligent model routing (auto-selects haiku/sonnet/opus per task)
-# When enabled, overrides the static model preferences above
-# by analyzing task complexity and routing to the cheapest capable model.
-model_routing:
-  enabled: true                    # Set to false to pin to the static models above
-  confidence_threshold: 0.85       # Min confidence before escalating to a more capable model
-  cost_optimization: true          # Prefer cheaper models when confidence is high
-  circuit_breaker: true            # Penalize models that fail repeatedly
-  # Per-agent overrides (set to "inherit" to use routing, or a specific model to pin)
-  # agent_overrides:
-  #   security-architect: opus     # Always use opus for security
-  #   researcher: sonnet           # Pin research to sonnet
 
 # Spell loader directories (searched in order; later entries override earlier for same abbreviation)
 spells:

@@ -302,7 +302,6 @@ async function main() {
         } else {
           log('warn', 'index-all.mjs not found (checked npm bin + .claude/scripts/)');
         }
-        // Neural patterns now loaded by moflo core routing — no external patching.
         break;
       }
 
@@ -328,7 +327,6 @@ async function main() {
               console.log('[SWARM GATE] Do NOT call GitHub/Grep/Read until tasks are created.');
             }
           }
-          await runClaudeFlow('hooks', ['route', '--task', task]);
         }
         break;
       }
@@ -599,10 +597,6 @@ function runDaemonStartBackground() {
   spawnWindowless('node', [localCli, 'daemon', 'start', '--quiet'], 'daemon');
 }
 
-
-// Neural pattern application — now handled by moflo core routing (learned patterns
-// loaded from routing-outcomes.json by hooks-tools.ts getSemanticRouter).
-// No external patch script needed.
 
 main().catch((err) => {
   log('error', `Unhandled exception: ${err.message}`);

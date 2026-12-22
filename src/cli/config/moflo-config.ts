@@ -177,25 +177,9 @@ export interface MofloConfig {
     pre_task: boolean;
     post_task: boolean;
     gate: boolean;
-    route: boolean;
     stop_hook: boolean;
     session_restore: boolean;
     notification: boolean;
-  };
-
-  models: {
-    default: string;
-    research: string;
-    review: string;
-    test: string;
-  };
-
-  model_routing: {
-    enabled: boolean;
-    confidence_threshold: number;
-    cost_optimization: boolean;
-    circuit_breaker: boolean;
-    agent_overrides: Record<string, string>;
   };
 
   daemon: {
@@ -338,23 +322,9 @@ const DEFAULT_CONFIG: MofloConfig = {
     pre_task: true,
     post_task: true,
     gate: true,
-    route: true,
     stop_hook: true,
     session_restore: true,
     notification: true,
-  },
-  models: {
-    default: 'opus',
-    research: 'sonnet',
-    review: 'sonnet',
-    test: 'sonnet',
-  },
-  model_routing: {
-    enabled: true,
-    confidence_threshold: 0.85,
-    cost_optimization: true,
-    circuit_breaker: true,
-    agent_overrides: {},
   },
   daemon: {
     auto_start: true,
@@ -594,23 +564,9 @@ function mergeConfig(raw: Record<string, any>, root: string): MofloConfig {
       pre_task: raw.hooks?.pre_task ?? raw.hooks?.preTask ?? DEFAULT_CONFIG.hooks.pre_task,
       post_task: raw.hooks?.post_task ?? raw.hooks?.postTask ?? DEFAULT_CONFIG.hooks.post_task,
       gate: raw.hooks?.gate ?? DEFAULT_CONFIG.hooks.gate,
-      route: raw.hooks?.route ?? DEFAULT_CONFIG.hooks.route,
       stop_hook: raw.hooks?.stop_hook ?? raw.hooks?.stopHook ?? DEFAULT_CONFIG.hooks.stop_hook,
       session_restore: raw.hooks?.session_restore ?? raw.hooks?.sessionRestore ?? DEFAULT_CONFIG.hooks.session_restore,
       notification: raw.hooks?.notification ?? DEFAULT_CONFIG.hooks.notification,
-    },
-    models: {
-      default: raw.models?.default || DEFAULT_CONFIG.models.default,
-      research: raw.models?.research || DEFAULT_CONFIG.models.research,
-      review: raw.models?.review || DEFAULT_CONFIG.models.review,
-      test: raw.models?.test || DEFAULT_CONFIG.models.test,
-    },
-    model_routing: {
-      enabled: raw.model_routing?.enabled ?? raw.modelRouting?.enabled ?? DEFAULT_CONFIG.model_routing.enabled,
-      confidence_threshold: raw.model_routing?.confidence_threshold ?? raw.modelRouting?.confidenceThreshold ?? DEFAULT_CONFIG.model_routing.confidence_threshold,
-      cost_optimization: raw.model_routing?.cost_optimization ?? raw.modelRouting?.costOptimization ?? DEFAULT_CONFIG.model_routing.cost_optimization,
-      circuit_breaker: raw.model_routing?.circuit_breaker ?? raw.modelRouting?.circuitBreaker ?? DEFAULT_CONFIG.model_routing.circuit_breaker,
-      agent_overrides: raw.model_routing?.agent_overrides ?? raw.modelRouting?.agentOverrides ?? DEFAULT_CONFIG.model_routing.agent_overrides,
     },
     daemon: {
       auto_start: raw.daemon?.auto_start ?? raw.daemon?.autoStart ?? DEFAULT_CONFIG.daemon.auto_start,
@@ -870,10 +826,9 @@ memory:
 hooks:
   pre_edit: true               # Track file edits for learning
   post_edit: true              # Record edit outcomes, train neural patterns
-  pre_task: true               # Get agent routing before task spawn
+  pre_task: true               # Record task start
   post_task: true              # Record task results for learning
   gate: true                   # Spell gate enforcement (memory-first, task-create-first)
-  route: true                  # Intelligent task routing on each prompt
   stop_hook: true              # Session-end persistence and metric export
   session_restore: true        # Restore session state on start
   notification: true           # Hook into Claude Code notifications
@@ -888,25 +843,6 @@ scheduler:
   pollIntervalMs: 60000         # how often the scheduler checks for due spells (ms)
   maxConcurrent: 2              # max concurrent scheduled spell executions
   catchUpWindowMs: 3600000      # max age of a missed run to still execute after restart (ms)
-
-# Model preferences (haiku, sonnet, opus)
-models:
-  default: opus        # Model for general tasks
-  research: sonnet     # Model for research/exploration agents
-  review: opus         # Model for code review agents
-  test: sonnet         # Model for test-writing agents
-
-# Intelligent model routing (auto-selects haiku/sonnet/opus per task)
-# When enabled, overrides the static model preferences above
-# by analyzing task complexity and routing to the cheapest capable model.
-model_routing:
-  enabled: true                    # Set to false to pin to the static models above
-  confidence_threshold: 0.85       # Min confidence before escalating to a more capable model
-  cost_optimization: true          # Prefer cheaper models when confidence is high
-  circuit_breaker: true            # Penalize models that fail repeatedly
-  # agent_overrides:
-  #   security-architect: opus     # Always use opus for security
-  #   researcher: sonnet           # Pin research to sonnet
 
 # Auto-update on session start (syncs scripts and helpers when moflo version changes)
 auto_update:

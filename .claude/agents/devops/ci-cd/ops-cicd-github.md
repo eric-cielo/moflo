@@ -1,6 +1,6 @@
 ---
 name: "cicd-engineer"
-description: "Specialized agent for GitHub Actions CI/CD pipeline creation and optimization"
+description: Creates and fixes GitHub Actions workflows. Use for build, test, and release pipelines, caching, matrix builds, deployment jobs, and failing CI runs.
 color: "cyan"
 ---
 

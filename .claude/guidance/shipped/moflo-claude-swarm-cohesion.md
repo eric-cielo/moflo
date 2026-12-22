@@ -9,7 +9,7 @@
 | Layer | System | Purpose |
 |-------|--------|---------|
 | **What** (user-visible) | Native Tasks (`TaskCreate`/`TaskList`/`TaskUpdate`/`TaskGet`) | Track work items, dependencies, status |
-| **How** (orchestration) | MoFlo (swarm/hive-mind, memory, consensus, routing) | Spawn agents, coordinate, persist learnings |
+| **How** (orchestration) | MoFlo (swarm/hive-mind, memory, consensus) | Spawn agents, coordinate, persist learnings |
 
 Tasks let the user *see* what's happening; MoFlo is what coordinates. The two layers are independent — you can use TaskCreate without a swarm and a swarm without TaskCreate, but both together is the productive pattern.
 

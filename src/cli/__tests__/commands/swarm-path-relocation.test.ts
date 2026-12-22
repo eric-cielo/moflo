@@ -51,14 +51,6 @@ describe('#1168 — neural runtime defaults land under .moflo/, never .swarm/', 
     expect(cfg.weightsPath).not.toMatch(/\.swarm/);
   });
 
-  it('MoERouter default weightsPath resolves to .moflo/movector/moe-weights.json', async () => {
-    const { MoERouter } = await import('../../movector/moe-router.js');
-    const router = new MoERouter();
-    const cfg = (router as unknown as { config: { weightsPath: string } }).config;
-    expect(cfg.weightsPath).toBe(join(tmpDir, '.moflo', 'movector', 'moe-weights.json'));
-    expect(cfg.weightsPath).not.toMatch(/\.swarm/);
-  });
-
   it('EWCConsolidator default storagePath resolves to .moflo/neural/ewc-fisher.json', async () => {
     const { EWCConsolidator } = await import('../../memory/ewc-consolidation.js');
     const c = new EWCConsolidator();

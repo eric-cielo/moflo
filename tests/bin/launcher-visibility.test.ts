@@ -183,7 +183,7 @@ describe('session-start-launcher — visible mutation reporter (#716)', () => {
 
     const written = readFileSync(join(root, 'moflo.yaml'), 'utf-8');
     expect(written).toContain('project:');
-    expect(written).toContain('model_routing:');
+    expect(written).not.toMatch(/^(models|model_routing):/m);
     expect(written).toContain('sandbox:');
   });
 

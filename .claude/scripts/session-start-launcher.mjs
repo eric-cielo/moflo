@@ -2251,8 +2251,7 @@ try {
 // Sibling self-heal to 3d-yaml: that block APPENDS new sections to existing
 // yaml; this block CREATES the file from the canonical template when no yaml
 // exists at all. Without it, consumers picking up new defaults via npm-install
-// (e.g. PR #894 flipped model_routing.enabled to true) have no surface to
-// see/tune them — the DEFAULT_CONFIG fallback is invisible.
+// have no surface to see/tune them — the DEFAULT_CONFIG fallback is invisible.
 //
 // Runs BEFORE 3d-yaml so the appender has a file to work with on the same
 // session. Steady-state hot path: the existsSync check below short-circuits
@@ -2270,7 +2269,7 @@ try {
       if (result?.created) {
         emitMutation(
           'created moflo.yaml',
-          'review defaults — model routing, sandbox, gates, hooks',
+          'review defaults — sandbox, gates, hooks',
         );
       }
     } else {

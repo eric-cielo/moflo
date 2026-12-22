@@ -63,16 +63,6 @@ export {
   type PatternRow,
 } from './learning-service.js';
 
-// Agent Router
-export {
-  AgentRouter,
-  getAgentRouter,
-  routeTask,
-  AGENT_CAPABILITIES,
-  type RouteResult,
-  type AgentType,
-} from './agent-router.js';
-
 // Dashboard
 export {
   startDashboard,

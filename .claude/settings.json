@@ -322,10 +322,6 @@
       "arch": "x64",
       "shell": "powershell"
     },
-    "modelPreferences": {
-      "default": "opus",
-      "routing": "haiku"
-    },
     "agentTeams": {
       "enabled": true,
       "teammateMode": "default",

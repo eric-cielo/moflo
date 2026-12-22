@@ -861,8 +861,14 @@ export async function checkMofloYamlCompliance(cwd: string = process.cwd()): Pro
     };
   }
 
+  // Reported on a pass: they are ignored, so nothing is wrong and nothing needs
+  // fixing. A warning here would also turn `--strict` runs red for no reason.
+  const retired = result.retiredSettings.length > 0
+    ? `; no longer used, safe to delete: ${result.retiredSettings.join(', ')}`
+    : '';
+
   if (result.valid) {
-    return { name: 'moflo.yaml', status: 'pass', message: `Compliant (${yamlPath})` };
+    return { name: 'moflo.yaml', status: 'pass', message: `Compliant (${yamlPath})${retired}` };
   }
 
   const parseIssue = result.issues.find((i) => i.kind !== 'missing-section');
@@ -878,7 +884,7 @@ export async function checkMofloYamlCompliance(cwd: string = process.cwd()): Pro
   return {
     name: 'moflo.yaml',
     status: 'warn',
-    message: `Missing sections: ${result.missingSections.join(', ')}`,
+    message: `Missing sections: ${result.missingSections.join(', ')}${retired}`,
     fix: 'Restart Claude Code (yaml-upgrader auto-appends) or `npx moflo init --force`',
   };
 }

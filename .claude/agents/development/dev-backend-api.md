@@ -1,6 +1,6 @@
 ---
 name: "backend-dev"
-description: "Specialized agent for backend API development with self-learning and pattern recognition"
+description: Builds server-side code. Use for REST or GraphQL endpoints, request validation, authentication middleware, background jobs, and service integrations.
 color: "blue"
 ---
 

@@ -94,11 +94,9 @@ npx moflo gate check-before-agent       # expect: pass (exit 0)
 
 ---
 
-## Test 4: Hooks (pre-task, post-task, route, session lifecycle)
+## Test 4: Hooks (pre-task, post-task, session lifecycle)
 
 ```bash
-# Route a task
-npx moflo hooks route --task "implement user authentication"
 # Pre-task + post-task
 npx moflo hooks pre-task -i "test-1" -d "test task"
 npx moflo hooks post-task -t "test-1"
@@ -106,7 +104,7 @@ npx moflo hooks post-task -t "test-1"
 node .claude/helpers/hook-handler.cjs session-start
 node .claude/helpers/hook-handler.cjs session-end
 ```
-**Pass criteria:** Route returns agent recommendation with confidence %. Pre/post-task complete without error and return learning updates. Session hooks run cleanly.
+**Pass criteria:** Pre/post-task complete without error and return learning updates. Session hooks run cleanly.
 
 ---
 
@@ -151,7 +149,7 @@ npx moflo hooks post-task -t "swarm-agent-beta"
 
 **Pass criteria:**
 - Swarm initializes with correct topology
-- Pre-task hooks register both tasks with routing recommendations
+- Pre-task hooks register both tasks
 - Both agents run concurrently and return results independently
 - Post-task hooks record SUCCESS with learning updates (patterns updated, trajectory ID)
 - **Known limitation:** `swarm status` does not track Claude Code Agent-spawned tasks

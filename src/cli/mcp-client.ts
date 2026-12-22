@@ -37,6 +37,8 @@ import { progressTools } from './mcp-tools/progress-tools.js';
 import { coverageTools } from './mcp-tools/coverage-tools.js';
 import { memoryAdminTools } from './mcp-tools/memory-admin-tools.js';
 import { analysisTools } from './mcp-tools/analysis-tools.js';
+// #1551 — names of the model and agent selectors; each only says it is retired.
+import { retiredTools } from './mcp-tools/retired-tools.js';
 import { errorDetail } from './shared/utils/error-detail.js';
 
 /**
@@ -71,6 +73,7 @@ registerTools([
   ...coverageTools,
   ...memoryAdminTools,
   ...analysisTools,
+  ...retiredTools,
 ]);
 
 /**
