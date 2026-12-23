@@ -13,7 +13,7 @@ import { embeddingResponseFrom, getBridgeEmbedder, resolveBridgeEmbedding } from
 import { errorDetail } from '../shared/utils/error-detail.js';
 import { archiveDurableRow, isDurableNamespace } from '../services/durable-store-io.js';
 import type { SqlJsLikeDatabase } from './daemon-backend.js';
-import { type MemorySearchIndex, preview, searchIndexFor } from './search-index.js';
+import { type MemorySearchIndex, preview, searchIndexFor, sourceIdOf } from './search-index.js';
 
 /**
  * Run `persistBridgeDb` and convert any throw into a `persist failed:`
@@ -724,6 +724,8 @@ export async function bridgeSearchEntries(options: {
   query: string;
   namespace?: string;
   limit?: number;
+  /** How many different sources the caller will show. Only those count as used. Default: all. */
+  shown?: number;
   threshold?: number;
   dbPath?: string;
 }): Promise<{
@@ -744,7 +746,7 @@ export async function bridgeSearchEntries(options: {
   error?: string;
 } | null> {
   return withDb(options.dbPath, async (ctx) => {
-    const { query: queryStr, namespace = 'default', limit = 10, threshold = 0.3 } = options;
+    const { query: queryStr, namespace = 'default', limit = 10, threshold = 0.3, shown = limit } = options;
     const startTime = Date.now();
 
     let index: MemorySearchIndex;
@@ -795,7 +797,10 @@ export async function bridgeSearchEntries(options: {
     // Skipped for a search of a structural namespace, which returns nothing durable.
     if (namespace === 'all' || isDurableNamespace(namespace)) {
       // The full ids: `returned` carries shortened ones, which match no row.
-      const durableIds = hits.filter((h) => isDurableNamespace(h.namespace)).map((h) => h.id);
+      // `shown` counts distinct sources, as the caller does when it merges copies of one file.
+      const sources = new Set<string>();
+      const seen = hits.filter((h) => sources.size < shown && sources.add(sourceIdOf(h.key)));
+      const durableIds = seen.filter((h) => isDurableNamespace(h.namespace)).map((h) => h.id);
       index.ignoringOwnWrite(ctx.db, () => recordSearchAccess(ctx.db, durableIds, Date.now()));
     }
 

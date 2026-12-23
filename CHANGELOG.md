@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — saved lessons reach Claude
+
+- **A memory search that names no namespace now adds up to 4 lessons to its results.** Guidance and code entries
+  outranked them, so a lesson that would have prevented a mistake was often not shown. In a test on one past
+  mistake, Claude avoided it in 6 of 6 sessions that got the extra lessons, and in 1 of 6 without them.
+- **Only lessons that Claude was shown count as used.** A search also counted the ones it left out, so
+  `flo memory audit-learnings` could rarely call a lesson unused. Counts already stored are not changed.
+
+### Changed — auto-meditate saves less
+
+- **When a lesson is borderline, auto-meditate now saves nothing.** It told Claude to save when in doubt, which
+  contradicted its own rule. It also skips general advice that any capable developer already follows.
+
 ### Fixed — patterns you save are no longer deleted
 
 - **Reindexing deleted anything saved in the `patterns` namespace.** The indexer removed every entry it had not

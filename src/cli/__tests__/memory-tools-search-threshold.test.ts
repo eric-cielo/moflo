@@ -40,23 +40,23 @@ describe('memory_search MCP handler — threshold passthrough (#837)', () => {
     const tool = await getMemorySearchTool();
     await tool.handler({ query: 'q', threshold: 0 });
 
-    expect(searchSpy).toHaveBeenCalledTimes(1);
-    expect(searchSpy.mock.calls[0]?.[0]?.threshold).toBe(0);
+    expect(searchSpy).toHaveBeenCalled();
+    expect(searchSpy.mock.calls.every(([call]) => call.threshold === 0)).toBe(true);
   });
 
   it('uses 0.5 when threshold is omitted (#1053 S6 default)', async () => {
     const tool = await getMemorySearchTool();
     await tool.handler({ query: 'q' });
 
-    expect(searchSpy).toHaveBeenCalledTimes(1);
-    expect(searchSpy.mock.calls[0]?.[0]?.threshold).toBe(0.5);
+    expect(searchSpy).toHaveBeenCalled();
+    expect(searchSpy.mock.calls.every(([call]) => call.threshold === 0.5)).toBe(true);
   });
 
   it('passes other explicit thresholds through unchanged', async () => {
     const tool = await getMemorySearchTool();
     await tool.handler({ query: 'q', threshold: 0.05 });
 
-    expect(searchSpy).toHaveBeenCalledTimes(1);
-    expect(searchSpy.mock.calls[0]?.[0]?.threshold).toBe(0.05);
+    expect(searchSpy).toHaveBeenCalled();
+    expect(searchSpy.mock.calls.every(([call]) => call.threshold === 0.05)).toBe(true);
   });
 });

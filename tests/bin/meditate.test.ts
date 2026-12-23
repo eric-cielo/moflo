@@ -256,12 +256,15 @@ describe('recentTranscriptTurn', () => {
 // ── Directive ────────────────────────────────────────────────────────────────
 
 describe('buildCaptureDirective', () => {
-  it('is answer-first, leans toward capture, and embeds the durability bar + tag format', () => {
+  it('is answer-first, saves nothing when in doubt, and embeds the durability bar + tag format', () => {
     const d = buildCaptureDirective('correction');
     expect(d).toContain('FIRST');
     expect(d).toContain('<meditate-capture>LESSON</meditate-capture>');
     expect(d).toContain(DURABILITY_BAR);
-    expect(d).toContain('When in doubt, capture it');
+    // A search shows only a few lessons, so a weak one hides a useful one.
+    expect(d).toContain('When in doubt, append nothing');
+    expect(d).not.toContain('capture it');
+    expect(DURABILITY_BAR).toContain('general advice');
     expect(d).toContain('append nothing');
     expect(d).toContain('course-correction');
   });

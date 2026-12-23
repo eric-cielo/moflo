@@ -560,7 +560,9 @@ describe('daemon-write-client', () => {
       }));
     });
 
-    const r = await tryDaemonSearch({ query: 'hello', namespace: 'ns', limit: 5 });
+    const r = await tryDaemonSearch({ query: 'hello', namespace: 'ns', limit: 5, shown: 2 });
+    const sent = fake.requests.find((q) => q.url === '/api/memory/search');
+    expect(JSON.parse(sent!.body)).toMatchObject({ limit: 5, shown: 2 });
     expect(r.routed).toBe(true);
     expect(r.data?.results).toHaveLength(1);
     expect(r.data?.results[0].score).toBe(0.9);

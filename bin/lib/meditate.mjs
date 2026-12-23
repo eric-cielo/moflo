@@ -268,7 +268,8 @@ export const DURABILITY_BAR =
   'A durable lesson would help a FUTURE session on a DIFFERENT task: a reusable ' +
   'pattern ("for X do Y because Z"), a recurring gotcha/trap, or a decision plus ' +
   'the rationale future work must honor. NOT durable: "fixed bug X in file Y" ' +
-  '(that is git history), restating an existing rule, or session state.';
+  '(that is git history), restating an existing rule, general advice any capable ' +
+  'developer already follows, or session state.';
 
 const KIND_LABEL = {
   correction: 'course-correction',
@@ -293,7 +294,7 @@ export function buildCaptureDirective(kind) {
     `<meditate-capture>LESSON</meditate-capture>`,
     `where LESSON is a single concise sentence (a pattern, gotcha, or decision+rationale).`,
     DURABILITY_BAR,
-    `When in doubt, capture it — a borderline lesson is cheap and the distill dedups; append nothing only for pure session state or git history. Never emit more than one such line.`,
+    `When in doubt, append nothing: a search shows only a few lessons, and a weak one takes the place of a useful one. Never emit more than one such line.`,
   ].join('\n');
 }
 
