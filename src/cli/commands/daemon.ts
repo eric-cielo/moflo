@@ -7,7 +7,7 @@ import type { Command, CommandContext, CommandResult } from '../types.js';
 import { output } from '../output.js';
 import { WorkerDaemon, getDaemon, startDaemon, stopDaemon, type WorkerType, type DaemonConfig } from '../services/worker-daemon.js';
 import { attachSignalHandlers } from '../shared/resilience/signal-handlers.js';
-import { acquireDaemonLock, releaseDaemonLock, getDaemonLockHolder, transferDaemonLock, lockPath } from '../services/daemon-lock.js';
+import { acquireDaemonLock, acquireDaemonLockFromLauncher, releaseDaemonLock, getDaemonLockHolder, transferDaemonLock, lockPath } from '../services/daemon-lock.js';
 import { installDaemonService, uninstallDaemonService, isDaemonInstalled } from '../services/daemon-service.js';
 import { startDashboard, createDashboardMemoryAccessor, DEFAULT_DASHBOARD_PORT, type DashboardHandle } from '../services/daemon-dashboard.js';
 import { bootstrapDaemonScheduler } from '../services/daemon-scheduler-bootstrap.js';
@@ -20,6 +20,9 @@ import * as fs from 'fs';
 import { errorDetail } from '../shared/utils/error-detail.js';
 import { readMofloEnv } from '../services/env-compat.js';
 import { resolveStateRoot } from '../services/project-root.js';
+
+/** Set by `startBackgroundDaemon` for the daemon it spawns. */
+const LAUNCHER_PID_ENV = 'MOFLO_DAEMON_LAUNCHER_PID';
 
 /**
  * Resolve the dashboard port from CLI flag and env, in that precedence order.
@@ -159,8 +162,17 @@ const startCommand: Command = {
       // Always acquire here — even when spawned as a child (MOFLO_DAEMON=1)
       // because on Windows the parent's child.pid is the shell PID (cmd.exe),
       // not the actual node process. The child must write its own real PID.
-      const lockResult = acquireDaemonLock(projectRoot);
+      const launcherPid = Number(process.env[LAUNCHER_PID_ENV]) || undefined;
+      // Everything the daemon spawns inherits this env, and the PID goes stale.
+      delete process.env[LAUNCHER_PID_ENV];
+      const lockResult = launcherPid
+        ? await acquireDaemonLockFromLauncher(projectRoot, launcherPid)
+        : acquireDaemonLock(projectRoot);
       if (!lockResult.acquired) {
+        if (launcherPid && lockResult.holder === launcherPid) {
+          output.printError(`Daemon not started: its launcher (PID: ${launcherPid}) never released the daemon lock`);
+          return { success: false, exitCode: 1 };
+        }
         if (!quiet) {
           output.printWarning(`Daemon already running (PID: ${lockResult.holder})`);
         }
@@ -477,6 +489,8 @@ async function startBackgroundDaemon(projectRoot: string, quiet: boolean, maxCpu
     MOFLO_DAEMON: '1',
     // #981 — daemon process must skip its own write-routing client.
     MOFLO_IS_DAEMON: '1',
+    // Lets the child tell our temporary hold on the lock from a real daemon's.
+    [LAUNCHER_PID_ENV]: String(process.pid),
     // Prevent macOS SIGHUP kill when terminal closes
     ...(process.platform === 'darwin' ? { NOHUP: '1' } : {}),
   };
@@ -515,6 +529,14 @@ async function startBackgroundDaemon(projectRoot: string, quiet: boolean, maxCpu
 
   // Small delay to let the child process fully detach on macOS
   await new Promise(resolve => setTimeout(resolve, 100));
+  // If we were stalled, the child's exit is queued behind that timer. Let it land.
+  await new Promise(resolve => setImmediate(resolve));
+
+  if (child.exitCode !== null || child.signalCode !== null) {
+    releaseDaemonLock(resolvedRoot, process.pid);
+    output.printError(`Daemon exited during startup. See ${logFile}`);
+    return { success: false, exitCode: 1 };
+  }
 
   // On Windows with shell: true, child.pid is the cmd.exe shell PID, not the
   // actual node daemon. The child will acquire the lock itself with its real PID

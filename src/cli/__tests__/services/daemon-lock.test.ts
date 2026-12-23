@@ -11,9 +11,12 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, rmSync, mkdirSync, existsSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
+import { spawn, type ChildProcess } from 'child_process';
 import {
   acquireDaemonLock,
+  acquireDaemonLockFromLauncher,
   releaseDaemonLock,
+  transferDaemonLock,
   getDaemonLockHolder,
   getDaemonLockPayload,
   lockPath,
@@ -382,6 +385,58 @@ describe('daemon-lock', () => {
       writeFileSync(lockPath(tempDir), 'not-json-at-all');
       expect(getDaemonLockPayload(tempDir)).toBeNull();
       expect(existsSync(lockPath(tempDir))).toBe(false);
+    });
+  });
+
+  // =========================================================================
+  // Handoff from `flo daemon start` to the daemon it spawned
+  // =========================================================================
+  describe('acquireDaemonLockFromLauncher', () => {
+    let launcher: ChildProcess;
+    let launcherPid: number;
+
+    beforeEach(() => {
+      launcher = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+      launcherPid = launcher.pid!;
+      expect(acquireDaemonLock(tempDir, launcherPid).acquired).toBe(true);
+    });
+
+    afterEach(() => { launcher.kill('SIGKILL'); });
+
+    it('waits for the launcher to release the lock', async () => {
+      setTimeout(() => releaseDaemonLock(tempDir, launcherPid, true), 200);
+      expect(await acquireDaemonLockFromLauncher(tempDir, launcherPid)).toEqual({ acquired: true });
+      expect(getDaemonLockHolder(tempDir)).toBe(process.pid);
+    });
+
+    it('accepts a lock the launcher transferred to this process', async () => {
+      setTimeout(() => transferDaemonLock(tempDir, process.pid, launcherPid), 200);
+      expect(await acquireDaemonLockFromLauncher(tempDir, launcherPid)).toEqual({ acquired: true });
+    });
+
+    it('takes over when the launcher dies without releasing', async () => {
+      setTimeout(() => launcher.kill('SIGKILL'), 200);
+      expect(await acquireDaemonLockFromLauncher(tempDir, launcherPid)).toEqual({ acquired: true });
+    });
+
+    it('gives up and names the launcher when it never lets go', async () => {
+      expect(await acquireDaemonLockFromLauncher(tempDir, launcherPid, 150))
+        .toEqual({ acquired: false, holder: launcherPid });
+    });
+
+    it('does not wait for a lock held by another daemon', async () => {
+      const started = Date.now();
+      expect(await acquireDaemonLockFromLauncher(tempDir, findDeadPid()))
+        .toEqual({ acquired: false, holder: launcherPid });
+      expect(Date.now() - started).toBeLessThan(5_000);
+    });
+
+    it('does not kill a launcher that is still exiting', async () => {
+      releaseDaemonLock(tempDir, launcherPid, true);
+      expect(acquireDaemonLock(tempDir, process.pid, { pidsHint: [launcherPid], launcherPid }).acquired).toBe(true);
+      // Not `kill(pid, 0)`: a killed child still answers it until it is reaped.
+      await new Promise(resolve => setTimeout(resolve, 200));
+      expect({ code: launcher.exitCode, signal: launcher.signalCode }).toEqual({ code: null, signal: null });
     });
   });
 });

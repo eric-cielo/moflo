@@ -102,8 +102,11 @@ export function acquireDaemonLock(
    * passes them here to avoid a redundant scan; tests use it to make the reap
    * deterministic instead of depending on the contention-sensitive cold-shell
    * scan (mirrors the `pidsHint` seam on `reapSameProjectOrphans`).
+   *
+   * `launcherPid` is the `flo daemon start` process that spawned this daemon.
+   * Its command line matches the orphan scan, so it must be named to be spared.
    */
-  opts: { pidsHint?: number[] } = {},
+  opts: { pidsHint?: number[]; launcherPid?: number } = {},
 ): { acquired: true } | { acquired: false; holder: number } {
   const lock = lockPath(projectRoot);
   const stateDir = join(projectRoot, '.moflo');
@@ -120,7 +123,10 @@ export function acquireDaemonLock(
   //     the failure mode that produced two-daemons-per-project in #1145's
   //     consumer-app audit.
   const lockHolderPid = readLockPayload(lock)?.pid;
-  reapSameProjectOrphans(projectRoot, pid, lockHolderPid, opts.pidsHint);
+  const pidsHint = opts.launcherPid === undefined
+    ? opts.pidsHint
+    : (opts.pidsHint ?? findProjectDaemonPids(projectRoot)).filter(p => p !== opts.launcherPid);
+  reapSameProjectOrphans(projectRoot, pid, lockHolderPid, pidsHint);
 
   const payload: DaemonLockPayload = {
     pid,
@@ -160,6 +166,31 @@ export function acquireDaemonLock(
   return tryExclusiveWrite(lock, payload) === 'ok'
     ? { acquired: true }
     : { acquired: false, holder: -1 };
+}
+
+/**
+ * Acquire the lock from inside a daemon that `flo daemon start` spawned.
+ *
+ * The launcher holds the lock while it spawns us, then releases it (Windows) or
+ * transfers it to us (POSIX). On a busy machine we can get here first. The
+ * launcher is a live moflo process, so a plain acquire would report "already
+ * running" and we would exit, leaving no daemon at all. Wait for the handoff.
+ */
+export async function acquireDaemonLockFromLauncher(
+  projectRoot: string,
+  launcherPid: number,
+  timeoutMs = 15_000,
+): Promise<ReturnType<typeof acquireDaemonLock>> {
+  const lock = lockPath(projectRoot);
+  const deadline = Date.now() + timeoutMs;
+  while (
+    readLockPayload(lock)?.pid === launcherPid
+    && isProcessAlive(launcherPid)
+    && Date.now() < deadline
+  ) {
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  return acquireDaemonLock(projectRoot, process.pid, { launcherPid });
 }
 
 /**
