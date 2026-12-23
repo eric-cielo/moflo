@@ -21,7 +21,7 @@ import { generateEmbedding } from './embedding-model.js';
 import { addToHNSWIndex, removeFromHNSWIndex } from './hnsw-singleton.js';
 import { getBridge } from './bridge-loader.js';
 import { tryDaemonStore, tryDaemonDelete } from './daemon-write-client.js';
-import { EMBEDDING_MODEL_OPT_OUT, getBridgeEmbedder, isEphemeralNamespace } from './bridge-embedder.js';
+import { EMBEDDING_MODEL_OPT_OUT, getBridgeEmbedder, isEphemeralNamespace, missingEmbeddingCountSql } from './bridge-embedder.js';
 import { toFloat32 } from './controllers/_shared.js';
 import { serialiseMetadata } from './bridge-entries.js';
 import { logRoutingFault, writeVectorStatsCache } from './entries-shared.js';
@@ -313,8 +313,8 @@ export async function storeEntry(options: {
     // whole-file `db.export()` + atomicWriteFileSync that lived here was
     // the multi-writer clobber vector epic #1078 killed structurally.
 
-    // Query exact stats while DB is still open. `missing` is the active-rows-
-    // with-NULL-embedding count, surfaced via vector-stats.json so the
+    // Query exact stats while DB is still open. `missing` counts active
+    // rows still waiting for a vector (not deliberate skips), surfaced via vector-stats.json so the
     // statusline can warn on coverage holes (#648 / #649).
     let vecCount = 0, nsCount = 0, missingCount = 0;
     try {
@@ -322,7 +322,8 @@ export async function storeEntry(options: {
       vecCount = vc[0]?.values?.[0]?.[0] as number ?? 0;
       const nc = db.exec("SELECT COUNT(DISTINCT namespace) FROM memory_entries WHERE status='active'");
       nsCount = nc[0]?.values?.[0]?.[0] as number ?? 0;
-      const mc = db.exec("SELECT COUNT(*) FROM memory_entries WHERE status='active' AND embedding IS NULL");
+      const missingSql = missingEmbeddingCountSql();
+      const mc = db.exec(missingSql.sql, missingSql.params);
       missingCount = mc[0]?.values?.[0]?.[0] as number ?? 0;
     } catch { /* table may not have status column in older DBs */ }
 

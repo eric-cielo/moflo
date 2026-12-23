@@ -194,7 +194,10 @@ export async function installClaudeCode(): Promise<boolean> {
     output.writeln(output.bold('Installing Claude Code CLI...'));
     execSync('npm install -g @anthropic-ai/claude-code', {
       encoding: 'utf8',
-      stdio: 'inherit',
+      // npm's stdout goes to our stderr. `doctor --json` mutes only this
+      // process's `process.stdout.write`; a child that inherits fd 1 writes
+      // past that and lands npm's summary in front of the JSON document.
+      stdio: ['inherit', 2, 'inherit'],
       windowsHide: true,
     });
     output.writeln(output.success('Claude Code CLI installed successfully!'));

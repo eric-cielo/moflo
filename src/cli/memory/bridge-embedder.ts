@@ -227,6 +227,20 @@ export function backfillExclusionSql(): { sql: string; params: string[] } {
 }
 
 /**
+ * Count of active rows still waiting for a vector: the `missing` field of
+ * `.moflo/vector-stats.json`. Shared by both TS writers of that file so they
+ * agree with `bin/build-embeddings.mjs`, which already leaves deliberately
+ * unembedded rows out. Counting those reports a gap no backfill can close.
+ */
+export function missingEmbeddingCountSql(): { sql: string; params: string[] } {
+  const exclusion = backfillExclusionSql();
+  return {
+    sql: `SELECT COUNT(*) AS c FROM memory_entries WHERE status = 'active' AND (embedding IS NULL OR embedding = '') ${exclusion.sql}`,
+    params: exclusion.params,
+  };
+}
+
+/**
  * Return `true` if a namespace should be hard-purged on session start —
  * either an exact member of {@link PURGE_ON_SESSION_START_NAMESPACES} or one
  * whose name begins with a prefix in

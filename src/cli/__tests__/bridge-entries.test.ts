@@ -298,19 +298,22 @@ describe('bridgeStoreEntry — ephemeral namespace skip (#729)', () => {
 });
 
 describe('refreshVectorStatsCache — missing counter (#649)', () => {
-  it('writes a `missing` field for active rows with NULL embedding', async () => {
+  it('counts rows waiting for a vector, not rows deliberately left without one', async () => {
     setBridgeEmbedderForTest(new StubEmbedder({ model: 'fast-all-MiniLM-L6-v2' }));
 
-    // Insert one healthy row (with embedding) and two opt-out rows (without)
-    await bridgeStoreEntry({ key: 'healthy', value: 'h', namespace: 'test', dbPath });
+    // One healthy row, two that lost their vector, and two deliberate skips:
+    // an explicit opt-out and an ephemeral namespace (#1492).
+    for (const key of ['healthy', 'pending-1', 'pending-2']) {
+      await bridgeStoreEntry({ key, value: key, namespace: 'test', dbPath });
+    }
     await bridgeStoreEntry({
-      key: 'skipped-1', value: 's1', namespace: 'test',
+      key: 'opted-out', value: 's', namespace: 'test',
       generateEmbeddingFlag: false, dbPath,
     });
-    await bridgeStoreEntry({
-      key: 'skipped-2', value: 's2', namespace: 'test',
-      generateEmbeddingFlag: false, dbPath,
-    });
+    await bridgeStoreEntry({ key: 'sp-1', value: 'run', namespace: 'tasklist', dbPath });
+    await readRows("UPDATE memory_entries SET embedding = NULL WHERE key LIKE 'pending-%'");
+    // Drop the cache so the refresh cannot take its mtime short-circuit.
+    fs.rmSync(path.join(tmpDir, '.moflo', 'vector-stats.json'), { force: true });
 
     // Fire the cache refresh explicitly so we don't race the bridge's own
     // post-store call.
