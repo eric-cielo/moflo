@@ -21,6 +21,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`backend` in memory tool results** is now `node:sqlite + in-memory index`.
 - **`flo performance benchmark`** no longer shows a search speedup it had not measured.
 
+### Changed — memory finds files by their code, and more of your docs
+
+- **`code-map` searches the code inside each file**, not only the names it declares. Tested on 70 changes
+  made after the indexed code, a right file was in the top 8 for 73%, up from 54%.
+- **More tests are linked to the files they cover**: re-exports, mocks, imports for effect, and scripts a test
+  runs by path now count.
+- **Each piece of a document starts with the document's title and section.**
+
+### Fixed — parts of your docs were missing from memory
+
+- **Documents with the same file name in different folders** overwrote each other.
+- **Sections under 50 characters** were dropped.
+- **A `##` inside a code block** started a new section.
+- **Subsections could be attached to the wrong section.**
+- **`flo memory index-guidance` could delete other documents' entries.** It had its own older indexer. It now
+  runs the same one as session start, so it also covers every folder in `guidance.directories`. `--overlap`
+  has no effect.
+- **The healer's Writers Audit** blamed indexers that belong to other projects.
+
+Your docs are indexed again once after the upgrade.
+
 ### Added — an independent check in `/verify`
 
 - **One agent that did not write the change checks it** when `/flo-simplify` rates the change `NORMAL` or

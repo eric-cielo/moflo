@@ -310,3 +310,59 @@ describe('healer check', () => {
     expect((await checkMemorySearchIndex()).status).toBe('pass');
   });
 });
+
+describe('code-map finds files by what their code says', () => {
+  const write = (file: string, text: string) => {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    fs.writeFileSync(path.join(dir, file), text);
+  };
+  beforeEach(async () => {
+    write('src/a.ts', 'export function run() { retryWithBackoff(); }');
+    write('src/b.ts', 'export function stop() { closeSocket(); }');
+    await store('code-map', { 'file:src/a.ts': '# a.ts\n\nrun', 'file:src/b.ts': '# b.ts\n\nstop', 'dir:src': '# src\n\nrun, stop' });
+  });
+
+  it('finds a word that only the code contains', async () => {
+    const found = await search('backoff', 'code-map', 0.3);
+    expect(found.keys).toEqual(['file:src/a.ts']);
+    expect((await search('backoff', 'all', 0.3)).keys).toEqual(['file:src/a.ts']);
+  });
+
+  it('puts the file that declares a name before files that only use it', async () => {
+    write('src/c.ts', 'stop(); stop(); stop(); stop(); stop();');
+    await store('code-map', { 'file:src/c.ts': '# c.ts' });
+    expect((await search('stop', 'code-map')).keys.filter((key) => key.startsWith('file:'))[0]).toBe('file:src/b.ts');
+  });
+
+  it('never reads outside the project', async () => {
+    const outside = path.join(path.dirname(dir), `${path.basename(dir)}-outside.ts`);
+    fs.writeFileSync(outside, 'secretword();');
+    try {
+      await store('code-map', { [`file:../${path.basename(outside)}`]: '# x' });
+      expect((await search('secretword', 'code-map', 0.3)).keys).not.toContain(`file:../${path.basename(outside)}`);
+    } finally { fs.rmSync(outside, { force: true }); }
+  });
+
+  it('keeps a file first for a word in its name that its code never says', async () => {
+    write('src/setup.ts', 'run();');
+    write('src/d.ts', 'const setup = 1; ' + 'other(); '.repeat(20));
+    await store('code-map', { 'file:src/setup.ts': '# setup.ts (src/setup.ts)', 'file:src/d.ts': '# d.ts' });
+    expect((await search('setup', 'code-map')).keys[0]).toBe('file:src/setup.ts');
+  });
+
+  it('follows edits and deletions', async () => {
+    await search('backoff', 'code-map');
+    write('src/b.ts', 'export function stop() { drainQueue(); }');
+    fs.rmSync(path.join(dir, 'src/a.ts'));
+    const soon = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
+    try {
+      expect((await search('drain queue', 'code-map')).keys[0]).toBe('file:src/b.ts');
+      expect((await search('backoff', 'code-map', 0.3)).keys).toEqual([]);
+    } finally { soon.mockRestore(); }
+  });
+
+  it('leaves other namespaces alone', async () => {
+    await store('learnings', { 'file:src/a.ts': 'a note' });
+    expect((await search('backoff', 'learnings', 0.3)).keys).toEqual([]);
+  });
+});

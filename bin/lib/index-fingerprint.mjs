@@ -226,7 +226,11 @@ const STEP_FINGERPRINT_COMPUTERS = {
   // config edit leaves out-of-scope rows in place until some unrelated source
   // edit happens to invalidate the gate.
   'code-map':       (projectRoot) => sourceScopeFingerprint(projectRoot),
-  'test-index':     (projectRoot) => ({ testList:   gitFileListHash(projectRoot, TEST_GLOBS) }),
+  'test-index':     (projectRoot) => ({
+    testList: gitFileListHash(projectRoot, TEST_GLOBS),
+    // An upgrade can change how tests are linked to source files.
+    mofloPkg: safeMtime(resolve(projectRoot, 'node_modules/moflo/package.json')),
+  }),
   'patterns-index': (projectRoot) => sourceScopeFingerprint(projectRoot),
 
   // Library-docs grounding (#1184). Re-index when installed dependency versions

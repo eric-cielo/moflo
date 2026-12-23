@@ -11,6 +11,8 @@
  *
  * @module cli/memory/search-index
  */
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { execRows, searchCandidateCap } from './bridge-core.js';
 import type { SqlJsLikeDatabase } from './daemon-backend.js';
 
@@ -172,11 +174,107 @@ function keywordScore(ratio: number): number {
   return ratio <= 1 ? 0.9 * ratio : 0.9 + (0.1 * (ratio - 1)) / (MAX_WORD_SCORE - 1);
 }
 
+/** `code-map` keys of single source files, relative to the project root. */
+const CODE_NAMESPACE = 'code-map';
+const FILE_KEY = 'file:';
+/** Longer files are generated or data; reading them would drown the rest. */
+const MAX_SOURCE_BYTES = 512 * 1024;
+const SOURCE_CHECK_INTERVAL_MS = 10_000;
+/** In a very large project, later searches read the files this one had no time for. */
+const SOURCE_READ_BUDGET_MS = 1_500;
+
+/**
+ * The words inside the project's source files. The store holds only the names a file
+ * declares, which cannot answer a question about what the code does.
+ */
+class SourceWords extends NamespaceIndex {
+  private nextCheckAt = -Infinity;
+
+  constructor(private readonly root: string) { super(); }
+
+  emptied(): SourceWords { return new SourceWords(this.root); }
+
+  /** Reread the files that changed since the last look. */
+  refresh(keys: Iterable<string>, force: boolean): void {
+    const startedAt = Date.now();
+    if (!force && startedAt < this.nextCheckAt) return;
+    const deadline = startedAt + SOURCE_READ_BUDGET_MS;
+    let unread = false;
+    const live = new Set<string>();
+    for (const key of keys) {
+      const file = path.resolve(this.root, key.slice(FILE_KEY.length));
+      if (!file.startsWith(this.root + path.sep)) continue;
+      try {
+        const stat = fs.statSync(file);
+        if (!stat.isFile() || stat.size > MAX_SOURCE_BYTES) continue;
+        live.add(key);
+        const stamp = `${stat.mtimeMs}|${stat.size}`;
+        const at = this.position.get(key);
+        if (at !== undefined && this.docs[at]!.stamp === stamp) continue;
+        if (Date.now() > deadline) {
+          unread = true;
+          continue;
+        }
+        this.add({ id: key, key: '', createdAt: 0, stamp, vector: null }, `${key}\n${fs.readFileSync(file, 'utf8')}`);
+      } catch {
+        // Gone or unreadable: its names are still searched.
+      }
+    }
+    for (const key of [...this.position.keys()]) if (!live.has(key)) this.remove(key);
+    // Looking at every file takes longer in a larger project, so do it less often there.
+    const took = Date.now() - startedAt;
+    this.nextCheckAt = unread ? -Infinity : startedAt + Math.max(SOURCE_CHECK_INTERVAL_MS, 100 * took);
+  }
+}
+
+/**
+ * How well each entry of `indexes` matches the words, 0 to 1. One list per index, by
+ * position.
+ */
+function matchWords(indexes: NamespaceIndex[], query: { whole: string[]; parts: string[] }, floor: number): Float64Array[] {
+  const found = indexes.map((index) => new Float64Array(index.docs.length));
+  const total = indexes.reduce((sum, index) => sum + index.size, 0);
+  if (total === 0) return found;
+  const averageWords = Math.max(1, indexes.reduce((sum, index) => sum + index.totalWords, 0) / total);
+  const words = [...new Set([...query.whole, ...query.parts])].filter((word) => !STOPWORDS.has(word));
+  let bestPossible = 0;
+  for (const word of words) {
+    const lists = indexes.map((index) => index.occurrences(word));
+    let inDocs = 0;
+    lists.forEach((list, s) => {
+      for (let i = 0; i < list.length; i += 2) if (indexes[s].docs[list[i]]) inDocs++;
+    });
+    // A name nobody wrote in one piece says nothing against entries with its parts.
+    if (inDocs === 0 && query.parts.length > 0 && !query.parts.includes(word)) continue;
+    const rarity = Math.log((total - inDocs + 0.5) / (inDocs + 0.5) + 1);
+    bestPossible += rarity;
+    lists.forEach((list, s) => {
+      for (let i = 0; i < list.length; i += 2) {
+        const doc = indexes[s].docs[list[i]];
+        if (!doc) continue;
+        const count = list[i + 1];
+        found[s][list[i]] += rarity * (count * MAX_WORD_SCORE) / (count + K1 * (1 - B + B * (doc.words / averageWords)));
+      }
+    });
+  }
+  if (bestPossible === 0) return found;
+  // Matching a word that most entries contain proves little: enough to be listed, not
+  // enough to look certain.
+  const strength = Math.min(1, Math.max(floor, bestPossible / (0.5 * Math.log(total + 1))));
+  return found.map((scores) => scores.map((score) => strength * keywordScore(score / bestPossible)));
+}
+
 export class MemorySearchIndex {
   private namespaces = new Map<string, NamespaceIndex>();
   /** Namespace → database version it was last compared with. */
   private checked = new Map<string, string>();
   private connection: SqlJsLikeDatabase | null = null;
+  private source: SourceWords | null;
+
+  /** `projectRoot`: where the files named in `code-map` are. Null to search names only. */
+  constructor(projectRoot: string | null = null) {
+    this.source = projectRoot ? new SourceWords(projectRoot) : null;
+  }
 
   /**
    * Bring `namespace` (or all of them) up to date and return how many rows had to
@@ -188,6 +286,19 @@ export class MemorySearchIndex {
       this.connection = db;
       this.checked.clear();
     }
+    const rowsRead = this.refreshEntries(db, namespace);
+    if (namespace === 'all' || namespace === CODE_NAMESPACE) this.refreshSource(rowsRead > 0);
+    return rowsRead;
+  }
+
+  private refreshSource(force: boolean): void {
+    if (!this.source) return;
+    if (this.source.mostlyDead) this.source = this.source.emptied();
+    const keys = (this.namespaces.get(CODE_NAMESPACE)?.docs ?? []).flatMap((doc) => (doc?.key.startsWith(FILE_KEY) ? [doc.key] : []));
+    this.source.refresh(keys, force);
+  }
+
+  private refreshEntries(db: SqlJsLikeDatabase, namespace: string): number {
     const version = databaseVersion(db);
     if (this.checked.get(namespace) === version) return 0;
 
@@ -272,42 +383,23 @@ export class MemorySearchIndex {
       : [...this.namespaces].filter(([name]) => name === namespace);
     const total = this.count(namespace);
     if (total === 0) return [];
-    const averageWords = Math.max(1, scope.reduce((sum, [, index]) => sum + index.totalWords, 0) / total);
     const vector = queryVector ? normalize(Float32Array.from(queryVector)) : null;
-
-    const { whole, parts } = split(query);
-    const words = [...new Set([...whole, ...parts])].filter((word) => !STOPWORDS.has(word));
-    let bestPossible = 0;
-    const found = scope.map(([, index]) => new Float64Array(index.docs.length));
-    for (const word of words) {
-      const lists = scope.map(([, index]) => index.occurrences(word));
-      let inDocs = 0;
-      lists.forEach((list, s) => {
-        for (let i = 0; i < list.length; i += 2) if (scope[s][1].docs[list[i]]) inDocs++;
-      });
-      // A name nobody wrote in one piece says nothing against entries with its parts.
-      if (inDocs === 0 && parts.length > 0 && !parts.includes(word)) continue;
-      const rarity = Math.log((total - inDocs + 0.5) / (inDocs + 0.5) + 1);
-      bestPossible += rarity;
-      lists.forEach((list, s) => {
-        for (let i = 0; i < list.length; i += 2) {
-          const doc = scope[s][1].docs[list[i]];
-          if (!doc) continue;
-          const count = list[i + 1];
-          found[s][list[i]] += rarity * (count * MAX_WORD_SCORE) / (count + K1 * (1 - B + B * (doc.words / averageWords)));
-        }
-      });
-    }
-
-    // Matching a word that most entries contain proves little: enough to be listed, not
-    // enough to look certain. Without the model, words are all there is to go by.
-    const strength = !vector ? 1 : Math.min(1, Math.max(0.5, bestPossible / (0.5 * Math.log(total + 1))));
+    const words = split(query);
+    // Without the model, words are all there is to go by.
+    const floor = vector ? 0.5 : 1;
+    const named = matchWords(scope.map(([, index]) => index), words, floor);
+    const inSource = this.source && scope.some(([name]) => name === CODE_NAMESPACE)
+      ? matchWords([this.source], words, floor)[0]
+      : null;
 
     const hits: Array<IndexHit & { createdAt: number }> = [];
     scope.forEach(([name, index], s) => {
       index.docs.forEach((doc, at) => {
         if (!doc) return;
-        const keyword = bestPossible > 0 ? strength * keywordScore(found[s][at] / bestPossible) : 0;
+        let keyword = named[s][at];
+        const sourceAt = inSource && name === CODE_NAMESPACE ? this.source!.position.get(doc.key) : undefined;
+        // A file is judged by its names and its code alike.
+        if (sourceAt !== undefined) keyword = (keyword + inSource![sourceAt]) / 2;
         let semantic = 0;
         if (vector && doc.vector && doc.vector.length === vector.length) {
           for (let i = 0; i < vector.length; i++) semantic += vector[i] * doc.vector[i];
@@ -340,6 +432,10 @@ export function searchIndexFor(db: SqlJsLikeDatabase, dbPath: string): MemorySea
   const store = dbPath === ':memory:' ? indexByConnection : indexByPath;
   const key = (dbPath === ':memory:' ? db : dbPath) as never;
   let index = store.get(key);
-  if (!index) store.set(key, (index = new MemorySearchIndex()));
+  if (!index) {
+    // The store is always <project>/.moflo/moflo.db.
+    const inProject = path.basename(path.dirname(dbPath)) === '.moflo';
+    store.set(key, (index = new MemorySearchIndex(inProject ? path.dirname(path.dirname(path.resolve(dbPath))) : null)));
+  }
   return index;
 }

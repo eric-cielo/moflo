@@ -69,6 +69,9 @@ function resolveSpecsDir(specsDirConfig) {
   return resolve(projectRoot, ...rel);
 }
 
+/** Used below for skills and for moflo's own documents. */
+const RESERVED_PREFIXES = ['skill', 'skill-bundled', 'moflo-bundled'];
+
 function loadGuidanceDirs() {
   const dirs = [];
 
@@ -92,7 +95,10 @@ function loadGuidanceDirs() {
       .replace(/[^a-zA-Z0-9-]/g, '-')
       .replace(/-+/g, '-')
       .replace(/^-|-$/g, '') || 'guidance';
-    dirs.push({ path: d, prefix });
+    const taken = (p) => RESERVED_PREFIXES.includes(p) || dirs.some(dir => dir.prefix === p);
+    let unique = prefix;
+    for (let n = 2; taken(unique); n++) unique = `${prefix}-${n}`;
+    dirs.push({ path: d, prefix: unique });
   }
 
   // 2. Include moflo's own bundled guidance (ships with the package)
@@ -188,10 +194,11 @@ function loadGuidanceDirs() {
 const { dirs: GUIDANCE_DIRS, excludeRoots: EXCLUDE_ROOTS } = loadGuidanceDirs();
 
 // Chunking config - optimized for Claude's retrieval
-const MIN_CHUNK_SIZE = 50;    // Lower minimum to avoid mega-chunks
+// Part of every document's stored hash. Raise it when the chunks change shape, so that
+// unchanged documents are split again after an upgrade.
+const CHUNK_SCHEME = 3;
 const MAX_CHUNK_SIZE = 4000;  // Larger chunks for code-heavy docs (fits context better)
 const FORCE_CHUNK_THRESHOLD = 6000; // Force paragraph-split if file > this and < 3 chunks
-const DEFAULT_OVERLAP_PERCENT = 20; // Increased context overlap for better continuity
 
 // Parse args
 const args = process.argv.slice(2);
@@ -199,9 +206,6 @@ const force = args.includes('--force');
 const specificFile = args.includes('--file') ? args[args.indexOf('--file') + 1] : null;
 const verbose = args.includes('--verbose') || args.includes('-v');
 const skipEmbeddings = args.includes('--no-embeddings');
-const overlapPercent = args.includes('--overlap')
-  ? parseInt(args[args.indexOf('--overlap') + 1], 10) || DEFAULT_OVERLAP_PERCENT
-  : DEFAULT_OVERLAP_PERCENT;
 
 function log(msg) {
   console.log(`[index-guidance] ${msg}`);
@@ -283,102 +287,68 @@ function getDocHashFromChunkZero(db, chunkPrefix) {
 }
 
 /**
- * Extract overlapping context from adjacent text
- * @param {string} text - The text to extract from
- * @param {number} percent - Percentage of text to extract
- * @param {string} position - 'start' or 'end'
- * @returns {string} - The extracted context
+ * The numbers of the lines inside fenced code blocks, where `#` starts a comment and not
+ * a heading. A fence nobody closed is ignored, or it would hide every later heading.
  */
-function extractOverlapContext(text, percent, position) {
-  if (!text || percent <= 0) return '';
-
-  const targetLength = Math.floor(text.length * (percent / 100));
-  if (targetLength < 20) return ''; // Too short to be useful
-
-  if (position === 'start') {
-    // Get first N% of text, try to break at sentence/paragraph
-    let end = targetLength;
-    const nextPara = text.indexOf('\n\n', targetLength - 50);
-    const nextSentence = text.indexOf('. ', targetLength - 30);
-
-    if (nextPara > 0 && nextPara < targetLength + 100) {
-      end = nextPara;
-    } else if (nextSentence > 0 && nextSentence < targetLength + 50) {
-      end = nextSentence + 1;
-    }
-
-    return text.substring(0, end).trim();
-  } else {
-    // Get last N% of text, try to break at sentence/paragraph
-    let start = text.length - targetLength;
-    const prevPara = text.lastIndexOf('\n\n', start + 50);
-    const prevSentence = text.lastIndexOf('. ', start + 30);
-
-    if (prevPara > 0 && prevPara > start - 100) {
-      start = prevPara + 2;
-    } else if (prevSentence > 0 && prevSentence > start - 50) {
-      start = prevSentence + 2;
-    }
-
-    return text.substring(start).trim();
+function fencedLines(lines) {
+  const fenced = new Set();
+  for (let start = 0; start < lines.length; start++) {
+    const open = lines[start].match(/^\s*(?:>\s*)*(`{3,}|~{3,})(.*)$/);
+    if (!open || (open[1][0] === '`' && open[2].includes('`'))) continue;
+    const isClose = (line) => {
+      const close = line.match(/^\s*(?:>\s*)*(`{3,}|~{3,})\s*$/);
+      return close && close[1][0] === open[1][0] && close[1].length >= open[1].length;
+    };
+    let end = start + 1;
+    while (end < lines.length && !isClose(lines[end])) end++;
+    if (end === lines.length) continue;
+    for (let n = start; n <= end; n++) fenced.add(n);
+    start = end;
   }
+  return fenced;
+}
+
+/** The document's own title: its first `# ` heading, or else its file name. */
+function documentTitle(content, fileName) {
+  const lines = content.split(/\r?\n/);
+  const fenced = fencedLines(lines);
+  const heading = lines.find((line, n) => !fenced.has(n) && /^# \S/.test(line));
+  return heading ? heading.slice(2).trim() : fileName;
 }
 
 /**
  * Split markdown content into semantic chunks based on headers
- * Returns array of { title, content, level, headerLine }
+ * Returns array of { title, content, level, headerLine, section }
+ *
+ * `section` is the `##` heading a `###` chunk belongs to. A section with nothing but
+ * subsections gets no chunk of its own; its title reaches the reader through them.
  */
 function chunkMarkdown(content, fileName) {
-  const lines = content.split('\n');
+  const lines = content.split(/\r?\n/);
+  const fenced = fencedLines(lines);
   const chunks = [];
-  let currentChunk = { title: fileName, content: [], level: 0, headerLine: 0 };
+  let section = null;
+  let currentChunk = { title: fileName, content: [], level: 0, headerLine: 0, section: null };
 
-  for (let lineNum = 0; lineNum < lines.length; lineNum++) {
-    // Strip CRLF carriage returns for Windows compatibility
-    const line = lines[lineNum].replace(/\r$/, '');
+  const flush = () => {
+    const text = currentChunk.content.join('\n').trim();
+    const body = currentChunk.level === 0 ? text.replace(/^# .+$/m, '') : text.replace(/^.*$/m, '');
+    if (/[\p{L}\p{N}]/u.test(body)) chunks.push({ ...currentChunk, content: text });
+  };
 
-    // Check for headers (## and ###)
-    const h2Match = line.match(/^## (.+)$/);
-    const h3Match = line.match(/^### (.+)$/);
-
-    if (h2Match || h3Match) {
-      // Save current chunk if it has content
-      if (currentChunk.content.length > 0) {
-        const chunkContent = currentChunk.content.join('\n').trim();
-        if (chunkContent.length >= MIN_CHUNK_SIZE) {
-          chunks.push({
-            title: currentChunk.title,
-            content: chunkContent,
-            level: currentChunk.level,
-            headerLine: currentChunk.headerLine
-          });
-        }
-      }
-
-      // Start new chunk
-      currentChunk = {
-        title: h2Match ? h2Match[1] : h3Match[1],
-        content: [line],
-        level: h2Match ? 2 : 3,
-        headerLine: lineNum
-      };
-    } else {
+  lines.forEach((line, lineNum) => {
+    const header = fenced.has(lineNum) ? null : line.match(/^(##|###) (.+)$/);
+    if (!header) {
       currentChunk.content.push(line);
+      return;
     }
-  }
-
-  // Don't forget the last chunk
-  if (currentChunk.content.length > 0) {
-    const chunkContent = currentChunk.content.join('\n').trim();
-    if (chunkContent.length >= MIN_CHUNK_SIZE) {
-      chunks.push({
-        title: currentChunk.title,
-        content: chunkContent,
-        level: currentChunk.level,
-        headerLine: currentChunk.headerLine
-      });
-    }
-  }
+    flush();
+    const level = header[1].length;
+    const title = header[2].trim();
+    if (level === 2) section = { title, headerLine: lineNum };
+    currentChunk = { title, content: [line], level, headerLine: lineNum, section: level === 3 ? section : null };
+  });
+  flush();
 
   // Handle chunks that are too large - split by paragraphs
   const finalChunks = [];
@@ -396,6 +366,7 @@ function chunkMarkdown(content, fileName) {
             content: currentPart.join('\n\n'),
             level: chunk.level,
             headerLine: chunk.headerLine,
+            section: chunk.section,
             isPart: true,
             partNum
           });
@@ -414,6 +385,7 @@ function chunkMarkdown(content, fileName) {
           content: currentPart.join('\n\n'),
           level: chunk.level,
           headerLine: chunk.headerLine,
+          section: chunk.section,
           isPart: partNum > 1,
           partNum: partNum > 1 ? partNum : undefined
         });
@@ -429,34 +401,25 @@ function chunkMarkdown(content, fileName) {
     debug(`  Force-chunking: ${totalContent} bytes in ${finalChunks.length} chunks - splitting by sections`);
     const allContent = finalChunks.map(c => c.content).join('\n\n');
 
-    // Split on --- horizontal rules first, then on ## headers, then on paragraphs
+    // Split on --- horizontal rules first, then on lines. A `##`
+    // still in the text is inside a code block.
     const TARGET_CHUNK_SIZE = 2500;
     const rawSections = allContent.split(/\n---+\n/);
     let sections = [];
 
     for (const raw of rawSections) {
-      // Further split on ## headers if section is too large
       if (raw.length > TARGET_CHUNK_SIZE) {
-        const headerSplit = raw.split(/\n(?=## )/);
-        for (const hSect of headerSplit) {
-          if (hSect.length > TARGET_CHUNK_SIZE) {
-            // Split very long sections on single newlines as last resort
-            const lines = hSect.split('\n');
-            let chunk = '';
-            for (const line of lines) {
-              if (chunk.length + line.length > TARGET_CHUNK_SIZE && chunk.length > 100) {
-                sections.push(chunk.trim());
-                chunk = line;
-              } else {
-                chunk += (chunk ? '\n' : '') + line;
-              }
-            }
-            if (chunk.trim().length > 30) sections.push(chunk.trim());
-          } else if (hSect.trim().length > 30) {
-            sections.push(hSect.trim());
+        let chunk = '';
+        for (const line of raw.split('\n')) {
+          if (chunk.length + line.length > TARGET_CHUNK_SIZE && chunk.length > 100) {
+            sections.push(chunk.trim());
+            chunk = line;
+          } else {
+            chunk += (chunk ? '\n' : '') + line;
           }
         }
-      } else if (raw.trim().length > 30) {
+        if (chunk.trim()) sections.push(chunk.trim());
+      } else if (raw.trim()) {
         sections.push(raw.trim());
       }
     }
@@ -479,6 +442,7 @@ function chunkMarkdown(content, fileName) {
         content: currentGroup.join('\n\n'),
         level: 2,
         headerLine: 0,
+        section: null,
         isForced: true,
         forceNum: groupNum
       });
@@ -524,8 +488,8 @@ function buildHierarchy(chunks, chunkPrefix) {
     };
 
     if (chunk.level === 2) {
-      currentH2Index = i;
-    } else if (chunk.level === 3 && currentH2Index !== null) {
+      if (!(chunk.isPart && chunk.partNum > 1)) currentH2Index = i;
+    } else if (chunk.level === 3 && currentH2Index !== null && chunks[currentH2Index].headerLine === chunk.section?.headerLine) {
       const parentKey = `${chunkPrefix}-${currentH2Index}`;
       hierarchy[chunkKey].parent = parentKey;
       hierarchy[parentKey].children.push(chunkKey);
@@ -536,7 +500,7 @@ function buildHierarchy(chunks, chunkPrefix) {
 }
 
 function indexFile(db, filePath, keyPrefix, options = {}) {
-  const fileName = options.nameOverride || basename(filePath, extname(filePath));
+  const fileName = options.docName || basename(filePath, extname(filePath));
   const docKey = `doc-${keyPrefix}-${fileName}`;
   const chunkPrefix = `chunk-${keyPrefix}-${fileName}`;
   const extraMetadata = options.extraMetadata || {};
@@ -544,7 +508,7 @@ function indexFile(db, filePath, keyPrefix, options = {}) {
 
   try {
     const content = readFileSync(filePath, 'utf-8');
-    const contentHash = hashContent(content);
+    const contentHash = `v${CHUNK_SCHEME}:${hashContent(content)}`;
 
     // Check if content changed (skip if same hash unless --force).
     // #1053 S4: doc-* retired — read docContentHash off chunk-0 instead.
@@ -570,13 +534,8 @@ function indexFile(db, filePath, keyPrefix, options = {}) {
     // file Read parentPath, per shipped/moflo-memory-protocol.md.
 
     // Chunk and store semantic pieces with full RAG linking
+    const docTitle = documentTitle(content, fileName);
     const chunks = chunkMarkdown(content, fileName);
-
-    if (chunks.length === 0) {
-      // No chunks generated → sweep any stragglers from a prior run and exit.
-      db.run(`DELETE FROM memory_entries WHERE namespace = ? AND key LIKE ?`, [NAMESPACE, `${chunkPrefix}-%`]);
-      return { docKey, status: 'indexed', chunks: 0 };
-    }
 
     // Build hierarchy and sibling list
     const hierarchy = buildHierarchy(chunks, chunkPrefix);
@@ -634,8 +593,10 @@ function indexFile(db, filePath, keyPrefix, options = {}) {
         indexedAt: new Date().toISOString(),
       };
 
-      // #1053 S5: title heading + chunk body. No prev/next preamble.
-      const searchableContent = `# ${chunk.title}\n\n${chunk.content}`;
+      // Where the chunk sits in its document, then its text. Without the document's title
+      // a section such as "Examples" cannot be told from any other document's.
+      const place = chunk.level === 0 ? [docTitle] : [docTitle, chunk.section?.title, chunk.title];
+      const searchableContent = `# ${place.filter(Boolean).join(' › ')}\n\n${chunk.content}`;
 
       return {
         key: chunkKey,
@@ -715,8 +676,28 @@ function isShadowed(dirConfig, dirPath, filePath) {
   return existsSync(resolve(dirConfig.shadowDir, relative(dirPath, filePath)));
 }
 
+function directoryPath(dirConfig) {
+  return dirConfig.absolute ? dirConfig.path : resolve(projectRoot, dirConfig.path);
+}
+
+/**
+ * Name a document by its path under the configured directory. By file name alone,
+ * `api/setup.md` and `web/setup.md` would overwrite each other.
+ */
+function fileOptions(dirConfig, dirPath, filePath) {
+  const named = (p) => relative(dirPath, p).replace(/\\/g, '/');
+  if (dirConfig.kind !== 'skill') return { docName: named(filePath).slice(0, -extname(filePath).length) };
+  // A skill is named after its folder, not SKILL.md
+  const skillName = basename(dirname(filePath));
+  return {
+    docName: named(dirname(filePath)) || skillName,
+    extraMetadata: { kind: 'skill', skill_name: skillName },
+    extraTags: ['skill', `skill-${skillName}`],
+  };
+}
+
 function indexDirectory(db, dirConfig) {
-  const dirPath = dirConfig.absolute ? dirConfig.path : resolve(projectRoot, dirConfig.path);
+  const dirPath = directoryPath(dirConfig);
   const results = [];
 
   if (!existsSync(dirPath)) {
@@ -730,20 +711,7 @@ function indexDirectory(db, dirConfig) {
     : allMdFiles
   ).filter(f => !isShadowed(dirConfig, dirPath, f));
 
-  for (const filePath of filtered) {
-    let options = {};
-    if (dirConfig.kind === 'skill') {
-      // kind: 'skill' — key by parent dir name (skill folder), not SKILL.md
-      const skillName = basename(dirname(filePath));
-      options = {
-        nameOverride: skillName,
-        extraMetadata: { kind: 'skill', skill_name: skillName },
-        extraTags: ['skill', `skill-${skillName}`],
-      };
-    }
-    const result = indexFile(db, filePath, dirConfig.prefix, options);
-    results.push(result);
-  }
+  for (const filePath of filtered) results.push(indexFile(db, filePath, dirConfig.prefix, fileOptions(dirConfig, dirPath, filePath)));
 
   return results;
 }
@@ -857,7 +825,6 @@ function cleanStaleEntries(db, currentChunkPrefixes) {
 // Main
 console.log('');
 log('Indexing guidance files with FULL RAG linked segments...');
-log(`  Context overlap: ${overlapPercent}%`);
 log(`  Directories (${GUIDANCE_DIRS.length}):`);
 for (const d of GUIDANCE_DIRS) {
   const dirPath = d.absolute ? d.path : resolve(projectRoot, d.path);
@@ -884,12 +851,12 @@ if (specificFile) {
     process.exit(1);
   }
 
-  let prefix = 'docs';
-  if (specificFile.includes('.claude/guidance/')) {
-    prefix = 'guidance';
-  }
-
-  const result = indexFile(db, filePath, prefix);
+  // Under the same key as a full run, or the document would be stored twice.
+  const owner = GUIDANCE_DIRS.find(dir => filePath.startsWith(directoryPath(dir) + sep)
+    && (!dir.fileFilter || dir.fileFilter.includes(basename(filePath))));
+  const result = owner
+    ? indexFile(db, filePath, owner.prefix, fileOptions(owner, directoryPath(owner), filePath))
+    : indexFile(db, filePath, 'docs');
   log(`${result.docKey}: ${result.status} (${result.chunks} chunks)`);
 
   if (result.status === 'indexed') {
@@ -961,7 +928,6 @@ log('  RAG Features Enabled:');
 log(`    • Forward/backward links (prevChunk/nextChunk)`);
 log(`    • Sibling awareness (all chunks from same doc)`);
 log(`    • Hierarchical links (h2 -> h3 parent/children)`);
-log(`    • Context overlap: ${overlapPercent}% (contextBefore/contextAfter)`);
 log('═══════════════════════════════════════════════════════════');
 
 // Generate embeddings for new entries or backfill missing ones

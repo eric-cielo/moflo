@@ -125,6 +125,7 @@ Guidance files are chunked by heading boundaries and indexed with embeddings for
 
 - **Every H2 section should have a self-contained opening sentence** summarizing the section's purpose. This becomes the chunk's embedding anchor.
 - **Keep sections between 5–30 lines.** Shorter than 5 lines lacks context for useful embeddings. Longer than 30 lines gets truncated or split mid-thought.
+- **Give the document a specific H1.** Every chunk starts with `# Document title › Section`, so a precise title makes all of its sections easier to find.
 - **Avoid orphan content** — text between the H1 and first H2 that isn't under any heading. It gets chunked with minimal heading context, producing poor embeddings.
 - **Use `---` horizontal rules between major sections.** These are chunk boundary hints.
 

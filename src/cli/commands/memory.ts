@@ -1574,275 +1574,9 @@ function saveAndCloseDb(db: SqlJsLikeDatabase, _dbPath: string): void {
   db.close();
 }
 
-function batchGenerateId(): string {
-  return generateId('mem', { separator: '_' });
-}
-
-function batchStoreEntry(
-  db: any,
-  key: string,
-  namespace: string,
-  content: string,
-  metadata: Record<string, unknown> = {},
-  tags: string[] = [],
-  embedding?: number[],
-  embeddingModel?: string,
-  embeddingDimensions?: number
-): void {
-  const now = Date.now();
-  const id = batchGenerateId();
-  if (embedding) {
-    db.run(`
-      INSERT OR REPLACE INTO memory_entries
-      (id, key, namespace, content, metadata, tags, embedding, embedding_model, embedding_dimensions, created_at, updated_at, status)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')
-    `, [id, key, namespace, content, JSON.stringify(metadata), JSON.stringify(tags),
-        JSON.stringify(embedding), embeddingModel || 'local', embeddingDimensions || 384, now, now]);
-  } else {
-    db.run(`
-      INSERT OR REPLACE INTO memory_entries
-      (id, key, namespace, content, metadata, tags, created_at, updated_at, status)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active')
-    `, [id, key, namespace, content, JSON.stringify(metadata), JSON.stringify(tags), now, now]);
-  }
-}
-
-function hashContent(content: string): string {
-  let hash = 0;
-  for (let i = 0; i < content.length; i++) {
-    const char = content.charCodeAt(i);
-    hash = ((hash << 5) - hash) + char;
-    hash = hash & hash;
-  }
-  return hash.toString(16);
-}
-
 // ============================================================================
 // index-guidance subcommand
 // ============================================================================
-
-const MIN_CHUNK_SIZE = 50;
-const MAX_CHUNK_SIZE = 4000;
-const FORCE_CHUNK_THRESHOLD = 6000;
-const DEFAULT_OVERLAP_PERCENT = 20;
-
-interface MarkdownChunk {
-  title: string;
-  content: string;
-  level: number;
-  headerLine: number;
-  isPart?: boolean;
-  partNum?: number;
-  isForced?: boolean;
-  forceNum?: number;
-}
-
-function chunkMarkdown(content: string, fileName: string): MarkdownChunk[] {
-  const lines = content.split(/\r?\n/);
-  const chunks: MarkdownChunk[] = [];
-  let currentChunk: { title: string; content: string[]; level: number; headerLine: number } = {
-    title: fileName, content: [], level: 0, headerLine: 0
-  };
-
-  for (let lineNum = 0; lineNum < lines.length; lineNum++) {
-    const line = lines[lineNum].replace(/\r$/, '');
-    const h2Match = line.match(/^## (.+)$/);
-    const h3Match = line.match(/^### (.+)$/);
-
-    if (h2Match || h3Match) {
-      if (currentChunk.content.length > 0) {
-        const chunkContent = currentChunk.content.join('\n').trim();
-        if (chunkContent.length >= MIN_CHUNK_SIZE) {
-          chunks.push({
-            title: currentChunk.title,
-            content: chunkContent,
-            level: currentChunk.level,
-            headerLine: currentChunk.headerLine
-          });
-        }
-      }
-      currentChunk = {
-        title: h2Match ? h2Match[1] : h3Match![1],
-        content: [line],
-        level: h2Match ? 2 : 3,
-        headerLine: lineNum
-      };
-    } else {
-      currentChunk.content.push(line);
-    }
-  }
-
-  if (currentChunk.content.length > 0) {
-    const chunkContent = currentChunk.content.join('\n').trim();
-    if (chunkContent.length >= MIN_CHUNK_SIZE) {
-      chunks.push({
-        title: currentChunk.title,
-        content: chunkContent,
-        level: currentChunk.level,
-        headerLine: currentChunk.headerLine
-      });
-    }
-  }
-
-  // Split oversized chunks by paragraphs
-  const finalChunks: MarkdownChunk[] = [];
-  for (const chunk of chunks) {
-    if (chunk.content.length > MAX_CHUNK_SIZE) {
-      const paragraphs = chunk.content.split(/\n\n+/);
-      let currentPart: string[] = [];
-      let currentLength = 0;
-      let partNum = 1;
-
-      for (const para of paragraphs) {
-        if (currentLength + para.length > MAX_CHUNK_SIZE && currentPart.length > 0) {
-          finalChunks.push({
-            title: `${chunk.title} (part ${partNum})`,
-            content: currentPart.join('\n\n'),
-            level: chunk.level,
-            headerLine: chunk.headerLine,
-            isPart: true,
-            partNum
-          });
-          currentPart = [para];
-          currentLength = para.length;
-          partNum++;
-        } else {
-          currentPart.push(para);
-          currentLength += para.length;
-        }
-      }
-
-      if (currentPart.length > 0) {
-        finalChunks.push({
-          title: partNum > 1 ? `${chunk.title} (part ${partNum})` : chunk.title,
-          content: currentPart.join('\n\n'),
-          level: chunk.level,
-          headerLine: chunk.headerLine,
-          isPart: partNum > 1,
-          partNum: partNum > 1 ? partNum : undefined
-        });
-      }
-    } else {
-      finalChunks.push(chunk);
-    }
-  }
-
-  // Force chunking for large files with few chunks
-  const totalContent = finalChunks.reduce((acc, c) => acc + c.content.length, 0);
-  if (totalContent > FORCE_CHUNK_THRESHOLD && finalChunks.length < 3) {
-    const allContent = finalChunks.map(c => c.content).join('\n\n');
-    const TARGET_CHUNK_SIZE = 2500;
-    const rawSections = allContent.split(/\n---+\n/);
-    const sections: string[] = [];
-
-    for (const raw of rawSections) {
-      if (raw.length > TARGET_CHUNK_SIZE) {
-        const headerSplit = raw.split(/\n(?=## )/);
-        for (const hSect of headerSplit) {
-          if (hSect.length > TARGET_CHUNK_SIZE) {
-            const sLines = hSect.split(/\r?\n/);
-            let chunk = '';
-            for (const line of sLines) {
-              if (chunk.length + line.length > TARGET_CHUNK_SIZE && chunk.length > 100) {
-                sections.push(chunk.trim());
-                chunk = line;
-              } else {
-                chunk += (chunk ? '\n' : '') + line;
-              }
-            }
-            if (chunk.trim().length > 30) sections.push(chunk.trim());
-          } else if (hSect.trim().length > 30) {
-            sections.push(hSect.trim());
-          }
-        }
-      } else if (raw.trim().length > 30) {
-        sections.push(raw.trim());
-      }
-    }
-
-    const forcedChunks: MarkdownChunk[] = [];
-    let currentGroup: string[] = [];
-    let currentLength = 0;
-    let groupNum = 1;
-
-    const flushGroup = () => {
-      if (currentGroup.length === 0) return;
-      const firstLine = currentGroup[0].split(/\r?\n/)[0].trim();
-      const title = firstLine.startsWith('#')
-        ? firstLine.replace(/^#+\s*/, '').slice(0, 60)
-        : `${fileName} Section ${groupNum}`;
-      forcedChunks.push({
-        title,
-        content: currentGroup.join('\n\n'),
-        level: 2,
-        headerLine: 0,
-        isForced: true,
-        forceNum: groupNum
-      });
-      groupNum++;
-      currentGroup = [];
-      currentLength = 0;
-    };
-
-    for (const section of sections) {
-      if (currentLength + section.length > TARGET_CHUNK_SIZE && currentGroup.length > 0) {
-        flushGroup();
-      }
-      currentGroup.push(section);
-      currentLength += section.length;
-    }
-    flushGroup();
-
-    if (forcedChunks.length >= 2) {
-      return forcedChunks;
-    }
-  }
-
-  return finalChunks;
-}
-
-function extractOverlapContext(text: string, percent: number, position: 'start' | 'end'): string {
-  if (!text || percent <= 0) return '';
-  const targetLength = Math.floor(text.length * (percent / 100));
-  if (targetLength < 20) return '';
-
-  if (position === 'start') {
-    let end = targetLength;
-    const nextPara = text.indexOf('\n\n', targetLength - 50);
-    const nextSentence = text.indexOf('. ', targetLength - 30);
-    if (nextPara > 0 && nextPara < targetLength + 100) end = nextPara;
-    else if (nextSentence > 0 && nextSentence < targetLength + 50) end = nextSentence + 1;
-    return text.substring(0, end).trim();
-  } else {
-    let start = text.length - targetLength;
-    const prevPara = text.lastIndexOf('\n\n', start + 50);
-    const prevSentence = text.lastIndexOf('. ', start + 30);
-    if (prevPara > 0 && prevPara > start - 100) start = prevPara + 2;
-    else if (prevSentence > 0 && prevSentence > start - 50) start = prevSentence + 2;
-    return text.substring(start).trim();
-  }
-}
-
-function buildHierarchy(chunks: MarkdownChunk[], chunkPrefix: string): Record<string, { parent: string | null; children: string[] }> {
-  const hierarchy: Record<string, { parent: string | null; children: string[] }> = {};
-  let currentH2Index: number | null = null;
-
-  for (let i = 0; i < chunks.length; i++) {
-    const chunk = chunks[i];
-    const chunkKey = `${chunkPrefix}-${i}`;
-    hierarchy[chunkKey] = { parent: null, children: [] };
-
-    if (chunk.level === 2) {
-      currentH2Index = i;
-    } else if (chunk.level === 3 && currentH2Index !== null) {
-      const parentKey = `${chunkPrefix}-${currentH2Index}`;
-      hierarchy[chunkKey].parent = parentKey;
-      hierarchy[parentKey].children.push(chunkKey);
-    }
-  }
-
-  return hierarchy;
-}
 
 const indexGuidanceCommand: Command = {
   name: 'index-guidance',
@@ -1868,9 +1602,8 @@ const indexGuidanceCommand: Command = {
     },
     {
       name: 'overlap',
-      description: 'Context overlap percentage (default: 20)',
-      type: 'number',
-      default: 20
+      description: 'No effect. Accepted so existing scripts keep working',
+      type: 'number'
     }
   ],
   examples: [
@@ -1879,257 +1612,16 @@ const indexGuidanceCommand: Command = {
     { command: 'flo memory index-guidance --file .claude/guidance/coding-rules.md', description: 'Index specific file' }
   ],
   action: async (ctx: CommandContext): Promise<CommandResult> => {
-    const forceReindex = ctx.flags.force as boolean;
-    const specificFile = ctx.flags.file as string | undefined;
-    const skipEmbeddings = ctx.flags.embeddings === false;
-    const overlapPercent = (ctx.flags.overlap as number) || DEFAULT_OVERLAP_PERCENT;
-    const NAMESPACE = 'guidance';
-
-    const fs = await import('fs');
-    const pathMod = await import('path');
-    const cwd = ctx.cwd || process.cwd();
-
     output.writeln();
     output.writeln(output.bold('Indexing Guidance Files'));
-    output.writeln(output.dim(`Context overlap: ${overlapPercent}%`));
-    output.writeln();
 
-    const { db, dbPath } = await openDb(cwd);
-
-    let docsIndexed = 0;
-    let chunksIndexed = 0;
-    let unchanged = 0;
-    let errors = 0;
-
-    const indexFile = (filePath: string, keyPrefix: string) => {
-      const fileName = pathModule.basename(filePath, pathModule.extname(filePath));
-      const docKey = `doc-${keyPrefix}-${fileName}`;
-      const chunkPrefix = `chunk-${keyPrefix}-${fileName}`;
-
-      try {
-        const content = fs.readFileSync(filePath, 'utf-8');
-        const contentHash_ = hashContent(content);
-
-        // #1053 S4: doc-* retired — read docContentHash off chunk-0 instead.
-        if (!forceReindex) {
-          const stmt = db.prepare('SELECT metadata FROM memory_entries WHERE key = ? AND namespace = ?');
-          stmt.bind([`${chunkPrefix}-0`, NAMESPACE]);
-          const entry = stmt.step() ? stmt.getAsObject() : null;
-          stmt.free();
-          if (entry?.metadata) {
-            try {
-              const meta = JSON.parse(entry.metadata as string);
-              if (meta.docContentHash === contentHash_) {
-                return { docKey, status: 'unchanged' as const, chunks: 0 };
-              }
-            } catch { /* ignore */ }
-          }
-        }
-
-        const stats = fs.statSync(filePath);
-        const relativePath = filePath.replace(cwd, '').replace(/\\/g, '/');
-
-        // Delete old chunks. Also delete any legacy doc-* row (#1053 S4).
-        db.run(`DELETE FROM memory_entries WHERE namespace = ? AND key LIKE ?`, [NAMESPACE, `${chunkPrefix}%`]);
-        db.run(`DELETE FROM memory_entries WHERE namespace = ? AND key = ?`, [NAMESPACE, docKey]);
-
-        // #1053 S4: doc-* entries no longer written. parentDoc on chunks
-        // remains as an identifier label; callers Read parentPath when
-        // they need the source file (see shipped/moflo-memory-protocol.md).
-
-        // Chunk content
-        const chunks = chunkMarkdown(content, fileName);
-        if (chunks.length === 0) {
-          return { docKey, status: 'indexed' as const, chunks: 0 };
-        }
-
-        const hierarchy = buildHierarchy(chunks, chunkPrefix);
-        const siblings = chunks.map((_, i) => `${chunkPrefix}-${i}`);
-
-        for (let i = 0; i < chunks.length; i++) {
-          const chunk = chunks[i];
-          const chunkKey = `${chunkPrefix}-${i}`;
-          const prevChunk = i > 0 ? `${chunkPrefix}-${i - 1}` : null;
-          const nextChunk = i < chunks.length - 1 ? `${chunkPrefix}-${i + 1}` : null;
-
-          // #1053 S5: dropped prev/next preamble wrapping. Traversal happens
-          // via memory_get_neighbors now (S2).
-
-          const hierInfo = hierarchy[chunkKey];
-
-          const chunkMetadata = {
-            type: 'chunk',
-            ragVersion: '2.0',
-            // #1053 S4: parentDoc is an identifier label (target row no
-            // longer exists); use parentPath for the actual source file.
-            // docContentHash on every chunk lets the skip-if-unchanged
-            // check read it off chunk-0.
-            parentDoc: docKey,
-            parentPath: relativePath,
-            docContentHash: contentHash_,
-            chunkIndex: i,
-            totalChunks: chunks.length,
-            prevChunk,
-            nextChunk,
-            siblings,
-            hierarchicalParent: hierInfo.parent,
-            hierarchicalChildren: hierInfo.children.length > 0 ? hierInfo.children : null,
-            chunkTitle: chunk.title,
-            headerLevel: chunk.level,
-            headerLine: chunk.headerLine,
-            isPart: chunk.isPart || false,
-            partNum: chunk.partNum || null,
-            contentLength: chunk.content.length,
-            contentHash: hashContent(chunk.content),
-            indexedAt: new Date().toISOString(),
-          };
-
-          // #1053 S5: title heading + chunk body. No prev/next preamble.
-          const searchableContent = `# ${chunk.title}\n\n${chunk.content}`;
-
-          batchStoreEntry(
-            db,
-            chunkKey,
-            NAMESPACE,
-            searchableContent,
-            chunkMetadata,
-            [keyPrefix, 'chunk', `level-${chunk.level}`, chunk.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')]
-          );
-        }
-
-        return { docKey, status: 'indexed' as const, chunks: chunks.length };
-      } catch (err: any) {
-        return { docKey, status: 'error' as const, error: err.message, chunks: 0 };
-      }
-    };
-
-    if (specificFile) {
-      const filePath = pathModule.resolve(cwd, specificFile);
-      if (!fs.existsSync(filePath)) {
-        output.printError(`File not found: ${specificFile}`);
-        db.close();
-        return { success: false, exitCode: 1 };
-      }
-
-      let prefix = 'docs';
-      if (specificFile.includes('.claude/guidance/') || specificFile.includes('.claude\\guidance\\')) {
-        prefix = 'guidance';
-      }
-
-      const result = indexFile(filePath, prefix);
-      if (result.status === 'indexed') { docsIndexed++; chunksIndexed += result.chunks; }
-      else if (result.status === 'unchanged') { unchanged++; }
-      else { errors++; output.printError(`${result.docKey}: ${(result as any).error}`); }
-    } else {
-      const guidanceDir = pathModule.resolve(cwd, '.claude/guidance');
-      if (!fs.existsSync(guidanceDir)) {
-        output.printError(`Guidance directory not found: .claude/guidance/`);
-        db.close();
-        return { success: false, exitCode: 1 };
-      }
-
-      const files = fs.readdirSync(guidanceDir).filter((f: string) => f.endsWith('.md'));
-      for (const file of files) {
-        const filePath = pathModule.resolve(guidanceDir, file);
-        const result = indexFile(filePath, 'guidance');
-        if (result.status === 'indexed') {
-          output.printSuccess(`${result.docKey} (${result.chunks} chunks)`);
-          docsIndexed++;
-          chunksIndexed += result.chunks;
-        } else if (result.status === 'unchanged') {
-          unchanged++;
-        } else {
-          output.printError(`${result.docKey}: ${(result as any).error}`);
-          errors++;
-        }
-      }
-
-      // #1053 S4: Clean stale chunks for deleted files.
-      // doc-* markers are gone — derive prefixes from chunk keys directly.
-      // Chunk key shape: chunk-guidance-<filename>-<index>; group by stripping
-      // the trailing -<index>.
-      const chunksStmt = db.prepare(
-        `SELECT DISTINCT key FROM memory_entries WHERE namespace = ? AND key LIKE 'chunk-guidance-%'`
-      );
-      chunksStmt.bind([NAMESPACE]);
-      const seenPrefixes = new Set<string>();
-      while (chunksStmt.step()) {
-        const { key } = chunksStmt.getAsObject() as { key: string };
-        const prefix = key.replace(/-\d+$/, '');
-        seenPrefixes.add(prefix);
-      }
-      chunksStmt.free();
-
-      for (const prefix of seenPrefixes) {
-        const filename = prefix.replace('chunk-guidance-', '') + '.md';
-        const checkPath = pathModule.resolve(cwd, '.claude/guidance', filename);
-        if (!fs.existsSync(checkPath)) {
-          db.run(`DELETE FROM memory_entries WHERE namespace = ? AND key LIKE ?`, [NAMESPACE, `${prefix}-%`]);
-          // Also sweep any legacy doc-* row for this prefix (one-time tidy).
-          const legacyDocKey = prefix.replace('chunk-', 'doc-');
-          db.run(`DELETE FROM memory_entries WHERE namespace = ? AND key = ?`, [NAMESPACE, legacyDocKey]);
-          output.writeln(output.dim(`  Removed stale: ${prefix}-* (file ${filename} not found)`));
-        }
-      }
-    }
-
-    // Save DB
-    if (docsIndexed > 0 || chunksIndexed > 0) {
-      saveAndCloseDb(db, dbPath);
-    } else {
-      db.close();
-    }
-
-    output.writeln();
-    output.writeln(output.bold('Indexing Complete'));
-    output.writeln(`  Documents indexed: ${docsIndexed}`);
-    output.writeln(`  Chunks created:    ${chunksIndexed}`);
-    output.writeln(`  Unchanged:         ${unchanged}`);
-    output.writeln(`  Errors:            ${errors}`);
-
-    // Generate embeddings unless skipped
-    if (!skipEmbeddings && (docsIndexed > 0 || chunksIndexed > 0)) {
-      output.writeln();
-      output.writeln(output.dim('Generating embeddings for new entries...'));
-
-      try {
-        const { generateEmbedding } = await import('../memory/memory-initializer.js');
-        const { db: db2, dbPath: dbPath2 } = await openDb(cwd);
-
-        const stmt = db2.prepare(
-          `SELECT id, content FROM memory_entries WHERE namespace = ? AND (embedding IS NULL OR embedding = '')`
-        );
-        stmt.bind([NAMESPACE]);
-        const entries: Array<{ id: string; content: string }> = [];
-        while (stmt.step()) entries.push(stmt.getAsObject() as { id: string; content: string });
-        stmt.free();
-
-        let embedded = 0;
-        for (const entry of entries) {
-          try {
-            const text = entry.content.substring(0, 1500);
-            const { embedding, dimensions, model } = await generateEmbedding(text);
-            db2.run(
-              `UPDATE memory_entries SET embedding = ?, embedding_model = ?, embedding_dimensions = ?, updated_at = ? WHERE id = ?`,
-              [JSON.stringify(embedding), model, dimensions, Date.now(), entry.id]
-            );
-            embedded++;
-          } catch { /* skip individual failures */ }
-        }
-
-        if (embedded > 0) {
-          saveAndCloseDb(db2, dbPath2);
-          output.printSuccess(`Generated ${embedded} embeddings`);
-        } else {
-          db2.close();
-          output.writeln(output.dim('  No new embeddings needed'));
-        }
-      } catch (err: any) {
-        output.writeln(output.dim(`  Embedding generation skipped: ${err.message}`));
-      }
-    }
-
-    return { success: errors === 0, exitCode: errors > 0 ? 1 : 0 };
+    // The session-start indexer is the only one: a second one here used different rules
+    // for the same keys and deleted entries the other had written.
+    const scriptArgs: string[] = [];
+    if (ctx.flags.force) scriptArgs.push('--force');
+    if (ctx.flags.file) scriptArgs.push('--file', String(ctx.flags.file));
+    if (ctx.flags.embeddings === false) scriptArgs.push('--no-embeddings');
+    return runIndexScript(ctx.cwd || process.cwd(), 'flo-index', 'index-guidance.mjs', scriptArgs);
   }
 };
 
@@ -2340,8 +1832,7 @@ const rebuildIndexCommand: Command = {
 // ============================================================================
 
 /**
- * Resolve the file-level code-map generator (`bin/generate-code-map.mjs`) for
- * `cwd`, reusing moflo's canonical bin resolver so this dist CLI command and
+ * Resolve one of moflo's index scripts (`bin/<fileName>`) for `cwd`, reusing moflo's canonical bin resolver so this dist CLI command and
  * the batch indexer (`.claude/scripts/index-all.mjs`) spawn the exact same
  * script — one generator, one key scheme (#1260).
  *
@@ -2350,7 +1841,7 @@ const rebuildIndexCommand: Command = {
  * `file://` URL so Windows accepts the absolute path (Rule #1). Returns null
  * when no copy is found (broken install / not-yet-synced worktree).
  */
-async function resolveCodeMapGenerator(cwd: string): Promise<string | null> {
+async function resolveIndexScript(cwd: string, binName: string, fileName: string): Promise<string | null> {
   const { pathToFileURL } = await import('url');
   const resolverCandidates = [
     pathModule.join(cwd, 'node_modules', 'moflo', 'bin', 'lib', 'resolve-bin.mjs'),
@@ -2361,7 +1852,7 @@ async function resolveCodeMapGenerator(cwd: string): Promise<string | null> {
     try {
       const { resolveMofloBin } = await import(pathToFileURL(resolverPath).href);
       return (
-        resolveMofloBin(cwd, 'flo-codemap', 'generate-code-map.mjs', {
+        resolveMofloBin(cwd, binName, fileName, {
           includeDevFallback: true,
         }) ?? null
       );
@@ -2370,6 +1861,33 @@ async function resolveCodeMapGenerator(cwd: string): Promise<string | null> {
     }
   }
   return null;
+}
+
+/** Run one of moflo's index scripts and pass its output through. */
+async function runIndexScript(cwd: string, binName: string, fileName: string, scriptArgs: string[]): Promise<CommandResult> {
+  const script = await resolveIndexScript(cwd, binName, fileName);
+  if (!script) {
+    output.printError(`Could not locate bin/${fileName}. Is the moflo package installed?`);
+    return { success: false, exitCode: 1 };
+  }
+  const { execFileSync } = await import('child_process');
+  try {
+    // process.execPath (not bare 'node') so the child uses the exact same
+    // interpreter with no PATH dependency — robust on Windows where the
+    // launching node need not be on PATH (Rule #1). execFileSync passes argv
+    // as an array, so spaces in the path (e.g. "Program Files") are safe.
+    execFileSync(process.execPath, [script, ...scriptArgs], {
+      cwd,
+      stdio: 'inherit',
+      windowsHide: true,
+      timeout: 5 * 60_000,
+    });
+  } catch (err) {
+    const code = (err as { status?: number }).status;
+    output.printError(`${fileName} failed${typeof code === 'number' ? ` (exit ${code})` : ''}: ${errorDetail(err)}`);
+    return { success: false, exitCode: typeof code === 'number' ? code : 1 };
+  }
+  return { success: true };
 }
 
 const codeMapCommand: Command = {
@@ -2426,41 +1944,13 @@ const codeMapCommand: Command = {
     // fought over the `code-map` namespace and accumulated orphaned rows that
     // neither skip-cache could reconcile. Delegating here makes divergence
     // structurally impossible.
-    const script = await resolveCodeMapGenerator(cwd);
-    if (!script) {
-      output.printError(
-        'Could not locate the code-map generator (bin/generate-code-map.mjs). Is the moflo package installed?',
-      );
-      return { success: false, exitCode: 1 };
-    }
-
     const scriptArgs: string[] = [];
     if (forceRegen) scriptArgs.push('--force');
     if (verbose) scriptArgs.push('--verbose');
     if (statsOnly) scriptArgs.push('--stats');
     if (skipEmbeddings) scriptArgs.push('--no-embeddings');
 
-    const { execFileSync } = await import('child_process');
-    try {
-      // process.execPath (not bare 'node') so the child uses the exact same
-      // interpreter with no PATH dependency — robust on Windows where the
-      // launching node need not be on PATH (Rule #1). execFileSync passes argv
-      // as an array, so spaces in the path (e.g. "Program Files") are safe.
-      execFileSync(process.execPath, [script, ...scriptArgs], {
-        cwd,
-        stdio: 'inherit',
-        windowsHide: true,
-        timeout: 5 * 60_000,
-      });
-    } catch (err) {
-      const code = (err as { status?: number }).status;
-      output.printError(
-        `Code map generation failed${typeof code === 'number' ? ` (exit ${code})` : ''}: ${errorDetail(err)}`,
-      );
-      return { success: false, exitCode: typeof code === 'number' ? code : 1 };
-    }
-
-    return { success: true };
+    return runIndexScript(cwd, 'flo-codemap', 'generate-code-map.mjs', scriptArgs);
   }
 };
 
@@ -2540,7 +2030,8 @@ const refreshCommand: Command = {
     // Build a fake context with force flag for subcommand calls
     const forceCtx: CommandContext = {
       args: [],
-      flags: { force: true, _: [], 'no-embeddings': false, overlap: 20 },
+      // Step 3 embeds everything; a background run started here would compete with it.
+      flags: { force: true, _: [], embeddings: false },
       cwd: ctx.cwd,
       interactive: false,
     };
@@ -2554,7 +2045,7 @@ const refreshCommand: Command = {
     await runStep('Code Map', skipCodeMap, async () => {
       const codeMapCtx: CommandContext = {
         args: [],
-        flags: { force: true, _: [], stats: false },
+        flags: { force: true, _: [], stats: false, embeddings: false },
         cwd: ctx.cwd,
         interactive: false,
       };
