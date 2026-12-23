@@ -14,7 +14,7 @@ const PM_PATH = resolve(BIN_LIB, 'process-manager.mjs');
 
 // Loaded once via dynamic import in beforeAll; previously every test wrapped
 // each operation in `execFileSync('node', '--input-type=module', ...)`, which
-// under Windows maxForks=2 fork contention couldn't reliably get a child Node
+// under Windows fork contention couldn't reliably get a child Node
 // process within the per-test budget (each test cost 1-3 outer subprocess
 // spawns of 5+ s each). The module is side-effect-free at the top level so a
 // dynamic import is equivalent.

@@ -62,7 +62,7 @@ function runStatusline(cwd: string, args: string[] = ['--json-compact']): RunRes
   //    inside the real moflo git tree. Without this, the statusline's git
   //    execs walk upward, find moflo's .git, and run `git status` /
   //    `git rev-list` against the live working tree — the dominant cost
-  //    under maxForks=2 fork contention. Capping the walk at the tempRoot's
+  //    under fork contention. Capping the walk at the tempRoot's
   //    parent makes every git exec exit immediately with "not a git
   //    repository", saving ~1–3 s per spawn on Windows.
   //

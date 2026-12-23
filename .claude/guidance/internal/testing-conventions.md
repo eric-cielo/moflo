@@ -10,8 +10,8 @@
 
 | Config | Purpose | Driven by |
 |--------|---------|-----------|
-| `vitest.config.ts` | Parallel run with `maxForks=2`; excludes the `isolationTests` array | `npm test` (default) |
-| `vitest.isolation.config.ts` | Sequential run of `isolationTests` only | `scripts/test-runner.mjs` second pass |
+| `vitest.config.ts` | Parallel run on Vitest's default worker count; excludes the `isolationTests` array | `npm test` (default) |
+| `vitest.isolation.config.ts` | Runs `isolationTests` one file at a time (`maxWorkers: 1`) | `scripts/test-runner.mjs` second pass |
 
 **`scripts/test-runner.mjs` runs both passes.** The full-suite signal you care about (red/green) is what `npm test` reports, which orchestrates both. Never run `vitest` directly when validating a fix — you'll skip the isolation pass and get a false-green.
 
@@ -21,7 +21,7 @@
 
 **Adding a test to `isolationTests` is acknowledging a real problem, not avoiding it.** Tests on the list typically suffer from:
 
-- Dynamic-import load + Windows fork contention (`maxForks=2` on Windows isn't enough headroom)
+- Dynamic-import load + Windows fork contention (many workers starting at once)
 - `process.chdir` per test (cwd is process-global; parallel forks step on each other)
 - Singleton/registry resets (module-shared state)
 - Performance/timing assertions that bust under parallel load

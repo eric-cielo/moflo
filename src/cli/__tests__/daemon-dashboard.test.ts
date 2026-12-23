@@ -191,7 +191,7 @@ describe('DaemonDashboard', () => {
 
   // Start the dashboard on an OS-assigned ephemeral port (listen(0)) and record
   // the real bound port, so every fetchDashboard(testPort, ...) below is unchanged
-  // yet can never collide with another worker's port under `maxForks` load.
+  // yet can never collide with another worker's port under parallel load.
   async function startDash(
     daemon: any,
     opts: Omit<DashboardOptions, 'port'> = {},

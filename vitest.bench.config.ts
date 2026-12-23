@@ -9,8 +9,7 @@ export default defineConfig({
   test: {
     pool: 'forks',
     execArgv: ['--max-old-space-size=12288'],
-    maxForks: 1,
-    minForks: 1,
+    maxWorkers: 1,
     testTimeout: 30_000,
     hookTimeout: 30_000,
     include: ['src/cli/**/*.perf.ts'],

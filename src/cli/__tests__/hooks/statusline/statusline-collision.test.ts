@@ -16,7 +16,7 @@ import { describe, it, expect } from 'vitest';
  * fires the 6 execSync calls (gh, git x2, tasklist, powershell) it would
  * otherwise use to populate user/swarm/system metrics. The collision-zone
  * tests only exercise layout logic — fetching real data is irrelevant and
- * makes the test flaky under maxForks=2 fork contention.
+ * makes the test flaky under fork contention.
  */
 async function makeStubbedGenerator() {
   const { StatuslineGenerator } = await import('../../../hooks/statusline/index.js');

@@ -43,7 +43,7 @@ describe('doctor-checks-deep', () => {
   describe('checkSpellExecution', () => {
     // Single shared probe: the check spawns a real bash subprocess via the
     // spell engine (~7 s alone, more under load). Two consecutive calls put
-    // the suite at ~15 s baseline + tail risk under maxForks=2 fork
+    // the suite at ~15 s baseline + tail risk under fork
     // contention (issue #864). One call, two assertions — same coverage,
     // half the engine work.
     let result: HealthCheck;

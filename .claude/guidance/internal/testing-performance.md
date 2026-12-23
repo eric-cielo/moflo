@@ -35,7 +35,7 @@ Before adding a test to `isolationTests`, time it with the actual slow operation
 Three flakes in the suite were diagnosed and root-caused (PR #711):
 
 - `tests/issue-fixes.test.ts` #75 (since removed) — `hooksSessionStart` scanned the working directory and embedded every match (~200 ms each). Run from the moflo repo it took 10–15 s and breached the 30 s timeout under load. **Fix**: chdir to a tempdir → 0 files → 1 s. Wrong fix would have been bumping the timeout to 60 s.
-- `tests/bin/process-manager.test.ts` 'parses as valid ESM' — `execFileSync('node', ['--check', PM_PATH], {timeout: 5000})` couldn't reliably get a Windows fork() within 5 s under maxForks=2 contention, even though the actual `--check` runs in 70 ms. **Fix**: replaced with in-process `await import(pathToFileURL(PM_PATH).href)` — module's top level is side-effect-free, so a dynamic import is a clean parse check.
+- `tests/bin/process-manager.test.ts` 'parses as valid ESM' — `execFileSync('node', ['--check', PM_PATH], {timeout: 5000})` couldn't reliably get a Windows fork() within 5 s under contention, even though the actual `--check` runs in 70 ms. **Fix**: replaced with in-process `await import(pathToFileURL(PM_PATH).href)` — module's top level is side-effect-free, so a dynamic import is a clean parse check.
 - `src/cli/__tests__/neural/algorithms.test.ts` Decision Transformer 100 ms smoke check — fragile bound under fork contention. **Fix**: widened to 500 ms to match the DQN smoke check above (precedent: commit `e18e56b15`). Still catches catastrophic regressions; no longer flakes.
 
 Each fix removed a flake source AND made the test run faster than the baseline. That is the shape of a good test-performance fix.

@@ -132,22 +132,48 @@ If `CHECK_MODE=true`, walk **all** manual gates regardless of triggers (full aud
 
 If the trigger set is `none` AND `CHECK_MODE=false`: skip Step 7 entirely.
 
-### Step 8: Commit & Push
+### Step 8: Merge the Version Bump Through a PR
 
-Commit the version bump files:
+NEVER push to `main` directly. `main` requires a pull request, and a push that succeeds only because it bypassed that rule skipped CI.
 
 ```bash
+git switch -c chore/release-<new-version>
 git add package.json package-lock.json src/cli/version.ts
 git commit -m "chore: bump version to <new-version>"
-git push origin main
+git push -u origin chore/release-<new-version>
+gh pr create --base main --title "chore: bump version to <new-version>" --body "Version bump for the <new-version> release."
 ```
 
 Only commit version-related files. Do not stage unrelated changes.
 
+**Merge only when every check has passed.** Read the result yourself; a zero exit code from `gh pr checks --watch` is not proof:
+
+```bash
+gh pr checks <pr> --json name,bucket
+```
+
+| Result | Action |
+|--------|--------|
+| Any check pending | Wait, then read again |
+| Any check failed or cancelled | Stop. Fix it, or re-run a cancelled one |
+| Any check skipped | Stop, unless its workflow skips it on purpose for this diff |
+| All passed, and `main` still requires a review | Ask the user to approve the PR, or to allow `--admin` for this PR. Approval for an earlier PR does not carry over |
+| All passed, nothing else required | `gh pr merge <pr> --squash --delete-branch` |
+
+Then move to the merged commit, which is the one that gets smoke-tested and published:
+
+```bash
+git switch main
+git pull --ff-only origin main
+npm run build
+```
+
+If `main` gained other commits since Step 1, run Step 1 and Step 7 again: they ship too.
+
 ### Step 8.5: Dispatch release-smoke and block until green
 
 ```bash
-# Capture the SHA we just pushed — release-smoke runs against this exact commit.
+# Capture the merged SHA — release-smoke runs against this exact commit.
 PUBLISH_SHA=$(git rev-parse HEAD)
 
 # Trigger the full 3-OS × 2-harness matrix. `sha` is a required workflow input
@@ -239,7 +265,7 @@ console.log("release-smoke GREEN — " + jobs.length + " jobs, run " + runId);
 
 **Never publish on `gh run watch`'s exit code alone.** The block above treats it as a cheap way to block, not as the verdict — it can return 0 with the matrix still running. The gate is the explicit `status == "completed"` + `conclusion == "success"` read, plus a per-job sweep so a cancelled or skipped leg cannot pass as green.
 
-**If the block above exits non-zero**: stop immediately. It prints the run id and, on a real failure, the conclusion. Inspect the failed leg with `gh run view <run-id> --log-failed`, fix the underlying issue, push the fix, then re-run this step (no need to rerun Steps 0–8 — the bump commit is already on main, and the SHA-filtered lookup will pick up the new dispatched run against the same SHA only after `cancel-in-progress: false` lets the previous run drain). Do not proceed to `npm publish` until release-smoke is green for the SHA you intend to publish.
+**If the block above exits non-zero**: stop immediately. It prints the run id and, on a real failure, the conclusion. Inspect the failed leg with `gh run view <run-id> --log-failed`, fix the underlying issue, merge the fix through its own PR (same rules as Step 8), pull `main`, then re-run this step against the new SHA. The bump commit is already on `main`, so there is no need to repeat Steps 0–8. Do not proceed to `npm publish` until release-smoke is green for the SHA you intend to publish.
 
 ### Step 9: Verify npm Authentication
 
@@ -273,8 +299,7 @@ npm publish --tag <tag>
 - For RC releases: `npm publish --tag rc` (publishes to `rc` tag so it doesn't become `latest`)
 
 **OTP handling:**
-- If npm returns an OTP/one-time-password error, ask the user for their authenticator code
-- Then retry with: `npm publish --otp=<code> --tag <tag>`
+- If npm returns an OTP/one-time-password error, ask the user to run `! npm publish --otp=<code> --tag <tag>` themselves. The code expires in seconds, so relaying it often fails
 - Tip: Granular access tokens created on npmjs.com do NOT require OTP — prefer those over legacy tokens
 
 ### Step 11: Verify Publication
@@ -300,17 +325,21 @@ The second command (`--package-lock-only --force`) backfills cross-platform opti
 
 The final `npm ci --dry-run --legacy-peer-deps` proves the resulting lockfile is in sync with `package.json` before we commit it. If this exits non-zero, stop and investigate — do not commit a broken lockfile.
 
-### Step 13: Final Commit
+### Step 13: Merge the Install Through a PR
 
 If `package.json` or `package-lock.json` changed from the install:
 
 ```bash
+git switch -c chore/install-<new-version>
 git add package.json package-lock.json
 git commit -m "chore: install moflo@<new-version>"
-git push origin main
+git push -u origin chore/install-<new-version>
+gh pr create --base main --title "chore: install moflo@<new-version>" --body "Use the published <new-version> in this repo."
 ```
 
-The `chore: install moflo@<version>` commit message is the anchor the fingerprint uses to bound future diffs — keep the prefix exact.
+Merge it under the same rules as Step 8, then `git switch main && git pull --ff-only origin main`.
+
+The `chore: install moflo@<version>` commit message is the anchor the fingerprint uses to bound future diffs — keep the prefix exact in both the commit and the PR title, because a squash merge takes the subject from one of them.
 
 ## Output
 

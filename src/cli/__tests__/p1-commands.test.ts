@@ -10,7 +10,7 @@ import { statusCommand } from '../commands/status.js';
 import { taskCommand } from '../commands/task.js';
 import { sessionCommand } from '../commands/session.js';
 // Static import of the barrel — previously a dynamic `await import()` inside
-// the test body, which under maxForks=2 contention exceeded the 15 s budget
+// the test body, which under contention exceeded the 15 s budget
 // because the barrel re-exports every command module. Loading once at module
 // init folds the cost into the test file's collection time, where it's
 // shared across all tests.

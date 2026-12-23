@@ -5,7 +5,7 @@ import { defineConfig } from 'vitest/config';
  * No exclude list — the test-runner passes specific files to run.
  *
  * testTimeout/hookTimeout are bumped here because the isolation batch runs
- * ~40 heavy test files sequentially in one fork (maxForks:1). Tests that
+ * ~40 heavy test files sequentially in one fork (maxWorkers: 1). Tests that
  * finish in 1–2 s alone can still take 10–15 s under cumulative fork
  * pressure (transform cache, dynamic imports, GC). The default 5 s is not
  * enough.
@@ -16,8 +16,8 @@ export default defineConfig({
     setupFiles: ['./vitest.setup.ts'],
     pool: 'forks',
     execArgv: ['--max-old-space-size=12288'],
-    maxForks: 1,
-    minForks: 1,
+    // One file at a time. Vitest 4 dropped `maxForks` and ignores it silently.
+    maxWorkers: 1,
     testTimeout: 30_000,
     hookTimeout: 30_000,
     // Same worktree exclude as the parallel config — vitest treats CLI file

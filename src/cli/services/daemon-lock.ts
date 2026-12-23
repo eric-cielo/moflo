@@ -77,13 +77,16 @@ export function readOwnMofloVersion(): string | undefined {
 /**
  * Try to acquire the daemon lock atomically.
  *
- * Before the EEXIST atomic write, runs a same-project orphan scan (#1150):
- * enumerates moflo daemon processes whose command line is rooted at THIS
- * project's CLI binary. If any are found that the lock doesn't account for,
- * they get SIGTERM'd (3s graceful → SIGKILL) before we try to acquire.
- * Catches the failure mode where the lock was unlinked (e.g. by an old
- * doctor-fix or a crashed shutdown handler) but the daemon process is still
- * alive — without this scan, a fresh daemon would spawn alongside it.
+ * Once we hold the lock, runs a same-project orphan scan (#1150): enumerates
+ * moflo daemon processes whose command line is rooted at THIS project's CLI
+ * binary, and SIGTERMs (3s graceful → SIGKILL) every one but us. Catches the
+ * failure mode where the lock was unlinked (e.g. by an old doctor-fix or a
+ * crashed shutdown handler) but the daemon process is still alive — without
+ * this scan, a fresh daemon would run alongside it.
+ *
+ * The order matters: only the lock's owner may reap. A start that reaped first
+ * and then lost the lock killed the winner's still-starting daemon on its way
+ * out, leaving none.
  *
  * Tests can opt out of the scan via `MOFLO_TEST_SKIP_ORPHAN_SCAN=1` (the same
  * env-var also disables the post-spawn fallback in #1086 so vitest workers
@@ -96,7 +99,7 @@ export function acquireDaemonLock(
   projectRoot: string,
   pid: number = process.pid,
   /**
-   * Pre-computed project-daemon PIDs for the pre-acquire reap. When supplied,
+   * Pre-computed project-daemon PIDs for the reap. When supplied,
    * the reap skips the OS process scan (`findProjectDaemonPids`) and operates
    * on exactly these PIDs. A caller that already enumerated project daemons
    * passes them here to avoid a redundant scan; tests use it to make the reap
@@ -116,18 +119,27 @@ export function acquireDaemonLock(
     fs.mkdirSync(stateDir, { recursive: true });
   }
 
-  // #1150 — same-project orphan scan. Runs BEFORE the atomic write because
-  // (a) it lets us reclaim the lock after a crash that left the daemon
-  //     running but the lock unlinked, and
-  // (b) the second-spawn case (lock absent, prior daemon alive) is exactly
-  //     the failure mode that produced two-daemons-per-project in #1145's
-  //     consumer-app audit.
-  const lockHolderPid = readLockPayload(lock)?.pid;
-  const pidsHint = opts.launcherPid === undefined
-    ? opts.pidsHint
-    : (opts.pidsHint ?? findProjectDaemonPids(projectRoot)).filter(p => p !== opts.launcherPid);
-  reapSameProjectOrphans(projectRoot, pid, lockHolderPid, pidsHint);
+  const result = takeLock(lock, pid);
+  if (!result.acquired) return result;
 
+  // `process.pid` differs from `pid` when a launcher acquires for its child.
+  const others = (opts.pidsHint ?? findProjectDaemonPids(projectRoot))
+    .filter(p => p !== opts.launcherPid && p !== process.pid);
+  // Two starts can both clear the same stale lock, and the scan takes seconds on
+  // Windows. If the lock changed hands meanwhile, its new owner does the reaping.
+  const owner = readLockPayload(lock)?.pid;
+  if (owner !== undefined && owner !== pid) return { acquired: false, holder: owner };
+  const { reaped } = reapSameProjectOrphans(projectRoot, pid, undefined, others);
+  // Daemons up to 4.14.1 delete the lock on shutdown even when it is not theirs,
+  // so an orphan we just stopped may have taken ours with it. Put it back.
+  return reaped.length > 0 ? takeLock(lock, pid) : result;
+}
+
+/** The lock itself: exclusive create, or take over from a holder that is gone. */
+function takeLock(
+  lock: string,
+  pid: number,
+): { acquired: true } | { acquired: false; holder: number } {
   const payload: DaemonLockPayload = {
     pid,
     startedAt: Date.now(),
