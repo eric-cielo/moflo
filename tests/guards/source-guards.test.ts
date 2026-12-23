@@ -1,5 +1,5 @@
 /**
- * Live-fire coverage for every structural source guard in the ESLint config
+ * Live-fire coverage for every structural source guard in the oxlint config
  * (#1319).
  *
  * The config is not a style config — it has no `extends` and enables exactly
@@ -23,7 +23,7 @@
 import { describe, expect, it } from 'vitest';
 import { join } from 'node:path';
 
-import { REPO_ROOT, violates } from './_helpers/eslint-harness.js';
+import { REPO_ROOT, violates } from './_helpers/lint-harness.js';
 
 /**
  * The real paths below are deliberate — the per-file exemption configs key
@@ -270,9 +270,9 @@ describe('lint file-set coverage', () => {
   });
 
   it('guards .claude/scripts/**/*.mjs despite the leading dot', async () => {
-    // ESLint ignores dot-prefixed paths by default; the config un-ignores this
-    // subtree because those helpers ride into consumer installs (#545). If
-    // this case goes green the shipped helpers left the guard silently.
+    // oxlint skips dot-directories by default; `npm run lint` names this subtree
+    // because those helpers ride into consumer installs (#545). If this case
+    // reports no violation, the shipped helpers left the guard silently.
     expect(
       await violates(`export const P = path.resolve(d, '..', '..');`, FIXTURES.claudeScript),
     ).toBe(true);

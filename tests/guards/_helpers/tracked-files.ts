@@ -22,7 +22,7 @@
 
 import { execFileSync } from 'node:child_process';
 
-import { REPO_ROOT } from './eslint-harness.js';
+import { REPO_ROOT } from './lint-harness.js';
 
 /** NUL via char code — a literal control byte in source would make the file binary. */
 const NUL = String.fromCharCode(0);

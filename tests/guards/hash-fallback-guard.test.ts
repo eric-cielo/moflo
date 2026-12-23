@@ -19,7 +19,7 @@ import {
   BANNED_EMBEDDING_IDENTIFIERS,
   BANNED_EMBEDDING_LITERAL_RE,
 } from '../../harness/consumer-smoke/lib/checks.mjs';
-import { REPO_ROOT, violates } from './_helpers/eslint-harness.js';
+import { REPO_ROOT, violates } from './_helpers/lint-harness.js';
 
 const SRC_FIXTURE_PATH = join(REPO_ROOT, 'src', '__guard_fixture__.ts');
 
@@ -28,7 +28,7 @@ async function srcViolates(source: string, ruleId?: string): Promise<boolean> {
   return violates(source, SRC_FIXTURE_PATH, ruleId);
 }
 
-describe('hash-fallback regression guard — ESLint', () => {
+describe('hash-fallback regression guard — oxlint', () => {
   it('rejects a standalone hashEmbed function', async () => {
     expect(await srcViolates(`
       export function hashEmbed(text: string): number[] {

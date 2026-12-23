@@ -30,7 +30,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { REPO_ROOT } from './_helpers/eslint-harness.js';
+import { REPO_ROOT } from './_helpers/lint-harness.js';
 import { trackedFiles } from './_helpers/tracked-files.js';
 
 const MANIFEST_PATH = join(REPO_ROOT, 'retired-files.json');
