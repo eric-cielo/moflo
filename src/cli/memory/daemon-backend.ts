@@ -95,19 +95,49 @@ function wrapStatement(stmt: StatementSync): SqlJsLikeStatement {
   let iter: IterableIterator<unknown> | null = null;
   let currentRow: Record<string, unknown> | null = null;
   let columnNamesCache: string[] | null = null;
+  /** A one-shot read took row 1 and closed, so a following step() is due row 2. */
+  let firstRowTaken = false;
+
+  /**
+   * End the current read. Dropping the reference is NOT enough: a cursor that
+   * stopped before its last row keeps its read transaction open until garbage
+   * collection. That pins the WAL, so it grows without bound, and once another
+   * process commits, every write on this connection fails at once with
+   * SQLITE_BUSY_SNAPSHOT (517), which busy_timeout and retries cannot clear.
+   */
+  const closeIter = (): void => {
+    const open = iter;
+    iter = null;
+    firstRowTaken = false;
+    try { open?.return?.(); }
+    catch { /* database already closed, so the read ended with it */ }
+  };
 
   const ensureIter = (): void => {
     if (!iter) {
       iter = (pendingParams.length > 0
         ? stmt.iterate(...pendingParams)
         : stmt.iterate()) as IterableIterator<unknown>;
+      if (firstRowTaken) iter.next();
+      firstRowTaken = false;
     }
+  };
+
+  /** One-shot bind + step. Closes at once: these callers often never call free(). */
+  const readOne = (params: unknown): IteratorResult<unknown> => {
+    closeIter();
+    pendingParams = toParamsArray(params);
+    ensureIter();
+    const next = iter!.next();
+    closeIter();
+    firstRowTaken = true;
+    return next;
   };
 
   return {
     bind(params?: unknown): boolean {
+      closeIter();
       pendingParams = toParamsArray(params);
-      iter = null;
       currentRow = null;
       return true;
     },
@@ -128,10 +158,7 @@ function wrapStatement(stmt: StatementSync): SqlJsLikeStatement {
       // iterator in list/search). Returning {} from the one-shot form when
       // there's no row is correct (caller checks for nullish primary key).
       if (params !== undefined) {
-        pendingParams = toParamsArray(params);
-        iter = null;
-        ensureIter();
-        const next = iter!.next();
+        const next = readOne(params);
         if (next.done) {
           currentRow = null;
           return {};
@@ -150,10 +177,7 @@ function wrapStatement(stmt: StatementSync): SqlJsLikeStatement {
       //     in a `while (stmt.step()) { const row = stmt.get(); ... }` loop;
       //     calling iter.next() again here would skip every other row.
       if (params !== undefined) {
-        pendingParams = toParamsArray(params);
-        iter = null;
-        ensureIter();
-        const next = iter!.next();
+        const next = readOne(params);
         if (next.done) {
           currentRow = null;
           return [];
@@ -167,6 +191,7 @@ function wrapStatement(stmt: StatementSync): SqlJsLikeStatement {
     },
     getColumnNames(): string[] {
       if (columnNamesCache) return columnNamesCache;
+      if (currentRow) return (columnNamesCache = Object.keys(currentRow));
       // Force one step to materialise a row so column names are knowable.
       ensureIter();
       const next = iter!.next();
@@ -186,11 +211,11 @@ function wrapStatement(stmt: StatementSync): SqlJsLikeStatement {
       return true;
     },
     reset(): void {
-      iter = null;
+      closeIter();
       currentRow = null;
     },
     free(): void {
-      iter = null;
+      closeIter();
       currentRow = null;
       pendingParams = [];
       columnNamesCache = null;
@@ -223,6 +248,14 @@ function sleepMs(ms: number): void {
  * restores it after narrowing it for a probe.
  */
 const OPEN_BUSY_TIMEOUT_MS = 15_000;
+
+/**
+ * Size the `-wal` file is cut back to each time SQLite reuses it. Without a
+ * limit the file keeps its largest-ever size for as long as any process has the
+ * database open. Set above the ~4MB auto-checkpoint point so ordinary use never
+ * truncates. Per connection, not stored in the file, so every writer sets it.
+ */
+export const WAL_SIZE_LIMIT_BYTES = 8 * 1024 * 1024;
 /**
  * Budget for the post-exhaustion probe. The query form of `PRAGMA
  * journal_mode` takes a SHARED lock and IS covered by the busy handler, so it
@@ -491,6 +524,7 @@ export function openDaemonDatabase(dbPath: string): SqlJsLikeDatabase {
       // journal-mode change, so this one pragma needs its own retry (#1471).
       setWalWithRetry(db, dbPath);
       db.exec('PRAGMA synchronous = NORMAL');
+      db.exec(`PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES}`);
       // The daemon is the process most exposed to network-FS edge cases
       // (long-lived MCP server, ~30s of writes per indexer pass). NFS/SMB
       // mounts silently fall back from WAL to a rollback journal — surface
