@@ -29,12 +29,14 @@ import { execSync, execFileSync, spawn } from 'child_process';
 import { memoryDbPath, MOFLO_DIR, findProjectRoot } from './lib/moflo-paths.mjs';
 import { openBackend } from './lib/get-backend.mjs';
 import { resolveMofloBin } from './lib/resolve-bin.mjs';
-import { applyIncrementalChunks, computeContentListHash } from './lib/incremental-write.mjs';
+import { applyIncrementalChunks, schemeTaggedContentHash } from './lib/incremental-write.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 const projectRoot = findProjectRoot();
 const NAMESPACE = 'tests';
+// Raise when the entries change shape, so that an upgrade rebuilds them.
+const SCHEME_VERSION = 2;
 const DB_PATH = memoryDbPath(projectRoot);
 const HASH_CACHE_PATH = resolve(projectRoot, MOFLO_DIR, 'tests-hash.txt');
 
@@ -315,40 +317,41 @@ function extractTestBlocks(content) {
  * This is the KEY mechanism for mapping tests to functionality.
  */
 function extractImportTargets(content, filePath) {
-  const imports = [];
   const fileDir = dirname(filePath);
+  const targets = new Set();
 
-  // ES module imports: import { X } from '../path'
-  const esImportPattern = /import\s+(?:{[^}]*}|[\w*]+(?:\s*,\s*{[^}]*})?)\s+from\s+['"]([^'"]+)['"]/g;
-  let m;
-  while ((m = esImportPattern.exec(content)) !== null) {
-    const target = m[1];
+  // import … from, export … from, import '…', require('…'), import('…'), vi.mock('…')
+  const modulePattern = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire(?:\.resolve)?\s*\(\s*|\b(?:mock|doMock|importActual|requireActual)(?:<[^>]*>)?\s*\(\s*)(['"`])([^'"`\n]+)\1/g;
+  for (const [, , target] of content.matchAll(modulePattern)) {
     // Only track relative imports (not packages)
-    if (target.startsWith('.') || target.startsWith('/')) {
-      imports.push(resolveImportPath(target, fileDir));
-    }
+    if (target.startsWith('.') || target.startsWith('/')) targets.add(resolveImportPath(target, fileDir));
   }
 
-  // CJS requires: const X = require('../path')
-  const cjsPattern = /require\s*\(\s*['"]([^'"]+)['"]\s*\)/g;
-  while ((m = cjsPattern.exec(content)) !== null) {
-    const target = m[1];
-    if (target.startsWith('.') || target.startsWith('/')) {
-      imports.push(resolveImportPath(target, fileDir));
-    }
+  // Files a test runs or reads: 'bin/x.mjs', or join(root, 'bin', 'x.mjs')
+  // No spaces inside the quotes, or an apostrophe in a comment would pair with a quote.
+  const pathPattern = /(['"])[^'"\s]+\1(?:\s*,\s*(['"])[^'"\s]+\2)*/g;
+  for (const [literals] of content.matchAll(pathPattern)) {
+    const parts = [...literals.matchAll(/(['"])([^'"\n]+)\1/g)].map(m => m[2]);
+    parts.forEach((part, last) => {
+      if (!SOURCE_FILE.test(part)) return;
+      // The path may start at any literal before it, so take the longest one that exists.
+      for (let first = 0; first <= last; first++) {
+        const candidate = parts.slice(first, last + 1).join('/');
+        const found = [projectRoot, resolve(projectRoot, fileDir)]
+          .map(base => relative(projectRoot, resolve(base, candidate)).replace(/\\/g, '/'))
+          .find(rel => rel.includes('/') && !rel.startsWith('../') && rel !== filePath && existsSync(resolve(projectRoot, rel)));
+        if (!found) continue;
+        targets.add(withoutExtension(found));
+        break;
+      }
+    });
   }
 
-  // Dynamic imports: await import('../path')
-  const dynamicPattern = /import\s*\(\s*['"]([^'"]+)['"]\s*\)/g;
-  while ((m = dynamicPattern.exec(content)) !== null) {
-    const target = m[1];
-    if (target.startsWith('.') || target.startsWith('/')) {
-      imports.push(resolveImportPath(target, fileDir));
-    }
-  }
-
-  return [...new Set(imports)];
+  return [...targets];
 }
+
+const SOURCE_FILE = /\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts)$/;
+const withoutExtension = (path) => path.replace(SOURCE_FILE, '');
 
 /**
  * Resolve a relative import path to a project-relative path.
@@ -360,7 +363,7 @@ function resolveImportPath(importPath, fromDir) {
   const rel = relative(projectRoot, resolved).replace(/\\/g, '/');
 
   // Normalize: strip common source extensions (the import may omit them)
-  return rel.replace(/\.(ts|tsx|js|jsx|mjs)$/, '');
+  return withoutExtension(rel);
 }
 
 // ---------------------------------------------------------------------------
@@ -577,7 +580,7 @@ async function main() {
   }
 
   // 2. Check hash for incremental skip
-  const currentHash = computeContentListHash(testFiles);
+  const currentHash = schemeTaggedContentHash(testFiles, SCHEME_VERSION);
 
   if (statsOnly) {
     const db = await getDb();

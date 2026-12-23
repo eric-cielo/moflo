@@ -59,14 +59,13 @@ Namespaces are independent indexes. Search defaults to `all`; pass `namespace: "
 
 1. Scan configured directories for `.md` files
 2. Hash check — skip files whose content hash hasn't changed (`--force` overrides)
-3. Store the full document as `doc-{prefix}-{name}` for complete retrieval
-4. Chunk on `##` headers — each H2 becomes a separate entry
-5. H3 subsections become child chunks with the parent H2 as context prefix
+3. Name each document by its path under the directory, so `api/setup.md` and `web/setup.md` stay apart
+4. Chunk on `##` and `###` headers, ignoring `#` lines inside code blocks. A section holding only subsections gets no chunk of its own
+5. Start each chunk with `# Document title › Section › Subsection`
 6. Force-split sections over 4000 chars on paragraph boundaries
-7. Build RAG metadata (`parentDoc`, `prevChunk`, `nextChunk`, `siblings`, `hierarchicalParent/Children`, `contextBefore/After`)
-8. Prepend 20% overlapping context from neighbors
-9. Stale-cleanup pass — drop entries for files no longer on disk
-10. Spawn `build-embeddings.mjs` to vectorize new entries
+7. Build RAG metadata (`parentDoc`, `prevChunk`, `nextChunk`, `siblings`, `hierarchicalParent/Children`)
+8. Stale-cleanup pass — drop entries for files no longer on disk
+9. Spawn `build-embeddings.mjs` to vectorize new entries
 
 **Configuration in `moflo.yaml`:**
 

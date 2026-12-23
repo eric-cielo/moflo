@@ -14,8 +14,8 @@ The moflo index is large and dense. Sizing as of 2026-05-16 on the moflo repo (s
 
 | Namespace | Entries | What's indexed | Use for |
 |-----------|---------|----------------|---------|
-| `code-map` | ~1,400 | Per-directory symbol tables (`dir:src/cli/services` lists ~430 symbols → defining files), per-file type/function summaries | "where is X defined", "what's in directory Y", "what types live in file Z" |
-| `guidance` | ~1,000 | RAG-chunked `.claude/guidance/**/*.md` — every chunk has nav crumbs (parent doc, prev/next/siblings) | Project rules, decision context, "how should I…" docs |
+| `code-map` | ~1,400 | Per-directory symbol tables (`dir:src/cli/services` lists ~430 symbols → defining files), per-file type/function summaries. A search also reads the code inside each file | "where is X defined", "which file does Y", "what's in directory Z" |
+| `guidance` | ~1,000 | RAG-chunked `.claude/guidance/**/*.md` — every chunk starts with `# Document › Section` and has nav crumbs (parent doc, prev/next/siblings) | Project rules, decision context, "how should I…" docs |
 | `patterns` | ~970 | Per-file pattern entries, aggregate stats ("middleware: 16 occurrences"), narrative fix-patterns (`pattern:swarm-dir-recreation-fix-1168`) | "what's our pattern for X", recurring fix shapes, conventions |
 | `tests` | ~850 | `test-file:` entries per test, plus `test-map:<production path>` reverse-index ("2 test files cover this") | "what tests cover module X", test inventory, coverage gaps |
 | `learnings` | grows over time | Incident narratives keyed by issue/PR (`1145-daemon-port-collision-fix`) | Error → fix recall, "did we hit this before", post-mortems |
@@ -43,6 +43,8 @@ Top hits:
 file:src/cli/shared/hooks/safety/bash-safety.ts        similarity 0.86
 dir:src/cli/shared/hooks/safety                        similarity 0.82
 ```
+
+**Describe what the code does when you do not know a name.** `code-map` also matches the words inside each file, so `retry with backoff` finds the file that does it even when no symbol is called that.
 
 **Wins over Grep.** Grep returns every mention of the identifier across the tree; `code-map` returns the defining file plus the sibling-symbol context (the dir entry lists all 18 types in that directory) in one call.
 

@@ -21,7 +21,7 @@
  */
 
 import { execSync } from 'child_process';
-import { existsSync, readFileSync } from 'fs';
+import { existsSync, readFileSync, realpathSync } from 'fs';
 import { join } from 'path';
 import { getDaemonLockHolder } from '../services/daemon-lock.js';
 import { errorDetail } from '../shared/utils/error-detail.js';
@@ -106,6 +106,22 @@ function formatCmdline(raw: string, max = 80): string {
   return cleaned.length > max ? cleaned.slice(0, max - 1) + '…' : cleaned;
 }
 
+/**
+ * True when the command runs moflo from a different project, whose store is its own.
+ * False when the command does not say where it belongs.
+ */
+export function runsInAnotherProject(cmdline: string, root: string): boolean {
+  // Skip the path of node itself.
+  const command = cmdline.replace(/^(?:"[^"]*"|\S+)\s+/, '');
+  const script = command.match(/(?:^|[\s"'])((?:[A-Za-z]:)?[\\/][^"']*?)[\\/](?:node_modules[\\/]moflo|\.claude[\\/]scripts|bin)[\\/]/);
+  if (!script || !existsSync(join(script[1], '.moflo'))) return false;
+  try {
+    return realpathSync(script[1]) !== realpathSync(root);
+  } catch {
+    return false;
+  }
+}
+
 export interface ForeignWriterRecord extends ProcRecord {
   matchedPattern: string;
 }
@@ -157,7 +173,8 @@ export async function checkWritersAudit(cwd: string = resolveStateRoot()): Promi
 
     const procs = enumerateNodeProcesses();
     const trackedPids = readTrackedBackgroundPids(cwd);
-    const foreign = findForeignWriters(procs, daemonPid, trackedPids, process.pid);
+    const foreign = findForeignWriters(procs, daemonPid, trackedPids, process.pid)
+      .filter((p) => !runsInAnotherProject(p.cmdline, cwd));
 
     if (foreign.length === 0) {
       return {

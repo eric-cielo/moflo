@@ -8,7 +8,11 @@
  * survived S3's daemon-stop wrapper.
  */
 import { describe, expect, it } from 'vitest';
-import { findForeignWriters } from '../../commands/doctor-checks-writers-audit.js';
+import { afterEach, beforeEach } from 'vitest';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { findForeignWriters, runsInAnotherProject } from '../../commands/doctor-checks-writers-audit.js';
 
 describe('findForeignWriters (#1059)', () => {
   it('returns empty when no candidate processes are running', () => {
@@ -82,5 +86,32 @@ describe('findForeignWriters (#1059)', () => {
     ];
     const out = findForeignWriters(procs, 100, new Set(), 1);
     expect(out).toHaveLength(2);
+  });
+});
+
+describe('runsInAnotherProject', () => {
+  let base: string;
+  const script = (project: string, ...rest: string[]) => join(base, project, ...rest, 'build-embeddings.mjs');
+  beforeEach(() => {
+    base = mkdtempSync(join(tmpdir(), 'moflo writers-'));
+    for (const project of ['mine', 'other']) mkdirSync(join(base, project, '.moflo'), { recursive: true });
+    mkdirSync(join(base, 'no-store'));
+  });
+  afterEach(() => rmSync(base, { recursive: true, force: true }));
+
+  it.each([
+    ['the installed package', ['node_modules', 'moflo', 'bin']],
+    ['the synced scripts', ['.claude', 'scripts']],
+    ['a source checkout', ['bin']],
+  ])('tells projects apart by %s', (_name, rest) => {
+    const run = (project: string) => `"${process.execPath}" "${script(project, ...rest)}" --namespace guidance`;
+    expect(runsInAnotherProject(run('other'), join(base, 'mine'))).toBe(true);
+    expect(runsInAnotherProject(run('mine'), join(base, 'mine'))).toBe(false);
+  });
+
+  it('does not excuse a writer whose project is unclear', () => {
+    const mine = join(base, 'mine');
+    expect(runsInAnotherProject('node bin/build-embeddings.mjs', mine)).toBe(false);
+    expect(runsInAnotherProject(`node "${script('no-store', 'bin')}"`, mine)).toBe(false);
   });
 });

@@ -17,6 +17,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { resolve, join, dirname } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const REPO_ROOT = resolve(__dirname, '../..');
 const INDEXER = resolve(REPO_ROOT, 'bin', 'index-guidance.mjs');
@@ -503,5 +504,98 @@ describe('bin/index-guidance.mjs — stale sweep for deleted files', () => {
     // Second run: file unchanged, so it takes the `unchanged` path.
     expect(runIndexer(root).status).toBe(0);
     expect((await readMemoryRows(dbPath, '%issue-1402%')).length).toBeGreaterThan(0);
+  });
+});
+
+describe('bin/index-guidance.mjs — splitting documents', () => {
+  let root: string;
+  beforeEach(() => { root = makeTempRoot(); });
+  afterEach(() => cleanTempRoot(root));
+
+  const doc = (file: string, ...lines: string[]) => {
+    mkdirSync(dirname(join(root, '.claude/guidance', file)), { recursive: true });
+    writeFileSync(join(root, '.claude/guidance', file), lines.join('\n'));
+  };
+  const chunks = async (like = 'chunk-guidance-%') => {
+    const run = runIndexer(root);
+    expect(run.status, run.stderr).toBe(0);
+    return (await readMemoryRows(join(root, '.moflo', 'moflo.db'), like))
+      .map((row) => ({ ...row, meta: JSON.parse(row.metadata!), heading: row.content.split('\n')[0] }));
+  };
+
+  it('keeps documents with the same file name apart', async () => {
+    doc('api/setup.md', '# API', '', '## Run', '', 'Start the api server.');
+    doc('web/setup.md', '# Web', '', '## Run', '', 'Start the web server.');
+    const rows = await chunks();
+    expect(rows.map((r) => r.key)).toEqual(['chunk-guidance-api/setup-0', 'chunk-guidance-web/setup-0']);
+    expect(rows.map((r) => r.heading)).toEqual(['# API › Run', '# Web › Run']);
+  });
+
+  it('keeps a configured folder called `skill` apart from the skills', async () => {
+    writeFileSync(join(root, 'moflo.yaml'), 'guidance:\n  directories:\n    - skill\n');
+    mkdirSync(join(root, 'skill'), { recursive: true });
+    writeFileSync(join(root, 'skill', 'deploy.md'), '# Folder\n\nText of the folder document.');
+    writeSkill(root, 'deploy', '# Skill\n\nText of the skill.');
+    expect((await chunks('chunk-skill%deploy-0')).map((r) => r.heading).sort()).toEqual(['# Folder', '# Skill']);
+  });
+
+  it('keeps short sections', async () => {
+    doc('rules.md', '# Rules', '', '## Tabs', '', 'Never.', '', '## Names', '', 'Use camelCase.');
+    expect((await chunks()).map((r) => r.meta.chunkTitle)).toEqual(['Tabs', 'Names']);
+  });
+
+  it('does not take a comment in a code block for a heading', async () => {
+    doc('shell.md', '# Shell', '', '## Install', '', '````md', '```bash', '## not a section', '```', '### nor this', '````', '', 'After.', '', '## Next', '', 'More.');
+    expect((await chunks()).map((r) => r.meta.chunkTitle)).toEqual(['Install', 'Next']);
+  });
+
+  it('still finds the headings after a code block nobody closed', async () => {
+    doc('open.md', '# Open', '', '## First', '', '```bash', 'npm test', '', '## Second', '', 'Text.');
+    expect((await chunks()).map((r) => r.meta.chunkTitle)).toEqual(['First', 'Second']);
+  });
+
+  it('never attaches a subsection to the wrong section', async () => {
+    doc('nested.md', '# Nested', '', '## One', '', 'Text one.', '', '### One A', '', 'Text.', '', '## Two', '', '### Two A', '', 'Text.');
+    const rows = await chunks();
+    expect(rows.map((r) => [r.heading, r.meta.hierarchicalParent])).toEqual([
+      ['# Nested › One', null],
+      ['# Nested › One › One A', 'chunk-guidance-nested-0'],
+      ['# Nested › Two › Two A', null],
+    ]);
+  });
+
+  it('replaces what an older version stored for the same document', async () => {
+    doc('sub/old.md', '# Old', '', '## Part', '', 'Text.');
+    await chunks();
+    const { openBackend } = await import('../../bin/lib/get-backend.mjs');
+    const db = await openBackend(root, { dbPath: join(root, '.moflo', 'moflo.db') });
+    db.run(`UPDATE memory_entries SET key = 'chunk-guidance-old-0', metadata = replace(metadata, '"docContentHash":"v3:', '"docContentHash":"') WHERE key = 'chunk-guidance-sub/old-0'`);
+    db.close();
+    expect((await chunks()).map((r) => r.key)).toEqual(['chunk-guidance-sub/old-0']);
+  });
+
+  it('indexes one file under the key a full run uses, and leaves similar names alone', async () => {
+    doc('flo.md', '# Flo', '', '## A', '', 'Text.');
+    doc('flo-more.md', '# More', '', '## B', '', 'Text.');
+    doc('sub/flo.md', '# Sub', '', '## C', '', 'Text.');
+    const before = await chunks();
+    for (const file of ['flo.md', 'sub/flo.md']) {
+      const run = spawnSync('node', [INDEXER, '--force', '--no-embeddings', '--file', `.claude/guidance/${file}`],
+        { cwd: root, encoding: 'utf-8', timeout: 25_000, env: { ...process.env, CLAUDE_PROJECT_DIR: root } });
+      expect(run.status, run.stderr).toBe(0);
+    }
+    const after = await readMemoryRows(join(root, '.moflo', 'moflo.db'), 'chunk-guidance-%');
+    expect(after.map((r) => r.key)).toEqual(before.map((r) => r.key));
+  });
+
+  it('`flo memory index-guidance` runs this same indexer', () => {
+    const bin = join(root, 'node_modules', 'moflo', 'bin');
+    mkdirSync(join(bin, 'lib'), { recursive: true });
+    const real = pathToFileURL(resolve(REPO_ROOT, 'bin/lib/resolve-bin.mjs')).href;
+    writeFileSync(join(bin, 'lib', 'resolve-bin.mjs'), `export * from ${JSON.stringify(real)};`);
+    writeFileSync(join(bin, 'index-guidance.mjs'), 'console.log("ARGS " + process.argv.slice(2).join(" "));');
+    const run = spawnSync('node', [resolve(REPO_ROOT, 'bin/cli.js'), 'memory', 'index-guidance', '--force', '--no-embeddings', '--file', 'a b.md'],
+      { cwd: root, encoding: 'utf-8', timeout: 25_000, env: { ...process.env, CLAUDE_PROJECT_DIR: root } });
+    expect(run.stdout).toContain('ARGS --force --file a b.md --no-embeddings');
   });
 });
