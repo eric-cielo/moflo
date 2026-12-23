@@ -17,6 +17,7 @@ import { resolveBridgeDbPath } from '../memory/bridge-core.js';
 import { findProjectRoot } from '../services/project-root.js';
 import { generateId } from '../shared/utils/id.js';
 import { auditLearningsCommand } from './memory-audit-learnings.js';
+import { curateCommand } from './memory-curate.js';
 
 // Memory backends
 const BACKENDS = [
@@ -62,6 +63,11 @@ const storeCommand: Command = {
       type: 'string'
     },
     {
+      name: 'triggers',
+      description: 'Search phrases that should find the entry: one phrase, or a JSON list',
+      type: 'string'
+    },
+    {
       name: 'vector',
       description: 'Store as vector embedding',
       type: 'boolean',
@@ -88,6 +94,7 @@ const storeCommand: Command = {
     const tags = ctx.flags.tags ? (ctx.flags.tags as string).split(',') : [];
     const asVector = ctx.flags.vector as boolean;
     const upsert = ctx.flags.upsert as boolean;
+    const triggersFlag = ctx.flags.triggers as string | undefined;
 
     if (!key) {
       output.printError('Key is required. Use --key or -k');
@@ -122,6 +129,10 @@ const storeCommand: Command = {
     // Use direct memory-backend storage with automatic embedding generation
     try {
       const { storeEntry } = await import('../memory/memory-initializer.js');
+      const { checkPhrases, withPhrases } = await import('../memory/search-phrases.js');
+      const metadata = triggersFlag === undefined
+        ? undefined
+        : withPhrases(undefined, checkPhrases(triggersFlag.trimStart().startsWith('[') ? JSON.parse(triggersFlag) : [triggersFlag]));
 
       if (asVector) {
         output.writeln(output.dim('  Generating embedding vector...'));
@@ -134,6 +145,7 @@ const storeCommand: Command = {
         generateEmbeddingFlag: true, // Always generate embeddings for semantic search
         tags,
         ttl,
+        metadata,
         upsert
       });
 
@@ -2592,7 +2604,7 @@ const restoreCommand: Command = {
 export const memoryCommand: Command = {
   name: 'memory',
   description: 'Memory management commands',
-  subcommands: [initMemoryCommand, storeCommand, retrieveCommand, searchCommand, listCommand, deleteCommand, statsCommand, configureCommand, cleanupCommand, auditLearningsCommand, compressCommand, exportCommand, importCommand, indexGuidanceCommand, rebuildIndexCommand, codeMapCommand, refreshCommand, restoreLearningsCommand, syncCommand, teamExportCommand, teamImportCommand, backupCommand, restoreCommand],
+  subcommands: [initMemoryCommand, storeCommand, retrieveCommand, searchCommand, listCommand, deleteCommand, statsCommand, configureCommand, cleanupCommand, auditLearningsCommand, curateCommand, compressCommand, exportCommand, importCommand, indexGuidanceCommand, rebuildIndexCommand, codeMapCommand, refreshCommand, restoreLearningsCommand, syncCommand, teamExportCommand, teamImportCommand, backupCommand, restoreCommand],
   options: [],
   examples: [
     { command: 'flo memory store -k "key" -v "value"', description: 'Store data' },

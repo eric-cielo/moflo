@@ -13,6 +13,8 @@ import { embeddingResponseFrom, getBridgeEmbedder, resolveBridgeEmbedding } from
 import { errorDetail } from '../shared/utils/error-detail.js';
 import { archiveDurableRow, isDurableNamespace } from '../services/durable-store-io.js';
 import type { SqlJsLikeDatabase } from './daemon-backend.js';
+import { changesPhrases, fillPhraseVectors, keepPhrases } from './phrase-vectors.js';
+import { statedPhrases } from './search-phrases.js';
 import { type MemorySearchIndex, preview, searchIndexFor, sourceIdOf } from './search-index.js';
 
 /**
@@ -344,8 +346,13 @@ export async function bridgeStoreEntry(options: {
     const { key, value, namespace = 'default', tags = [], ttl } = options;
     const id = generateId('entry');
     const now = Date.now();
+    let metadataJson = serialiseMetadata(options.metadata);
+    // Same text with other phrases, or with none, is not a repeat of the last write.
+    const phrases = statedPhrases(metadataJson);
 
-    const guardResult = await guardValidate(registry, 'store', { key, namespace, size: value.length });
+    const guardResult = await guardValidate(registry, 'store', {
+      key, namespace, size: value.length, ...(phrases ? { phrases } : {}),
+    });
     if (!guardResult.allowed) {
       // Dedupe rejection means the same `(op, params)` write just succeeded
       // — the caller's data is already durable. Look up the existing row so
@@ -414,7 +421,8 @@ export async function bridgeStoreEntry(options: {
       } finally {
         probe.free();
       }
-      if (existingId && existingContent === value) {
+      // Other phrases are a change, so not a repeat: let the taken key be reported.
+      if (existingId && existingContent === value && !changesPhrases(ctx.db, namespace, key, metadataJson)) {
         return {
           success: true,
           id: existingId,
@@ -439,7 +447,7 @@ export async function bridgeStoreEntry(options: {
         ) VALUES (?, ?, ?, ?, 'semantic', ?, ?, ?, ?, ?, ?, ?, ?, 'active')`;
 
     // sql.js Statement.run takes an array of bindings — not varargs.
-    const metadataJson = serialiseMetadata(options.metadata);
+    if (options.upsert) metadataJson = keepPhrases(ctx.db, namespace, key, metadataJson);
     const stmt = ctx.db.prepare(insertSql);
     stmt.run([
       id, key, namespace, value,
@@ -607,8 +615,9 @@ export async function bridgeStoreEntries(items: Array<{
             tags, metadata, created_at, updated_at, expires_at, status
           ) VALUES (?, ?, ?, ?, 'semantic', ?, ?, ?, ?, ?, ?, ?, ?, 'active')`;
 
-      const metadataJson = serialiseMetadata(opts.metadata);
+      let metadataJson = serialiseMetadata(opts.metadata);
       try {
+        if (opts.upsert) metadataJson = keepPhrases(ctx.db, namespace, key, metadataJson);
         const stmt = ctx.db.prepare(insertSql);
         stmt.run([
           id, key, namespace, value,
@@ -703,6 +712,8 @@ export async function bridgeStoreEntries(items: Array<{
 /** Recent query embeddings, so one question asked of several namespaces is embedded once. */
 const recentQueries = new WeakMap<object, Map<string, Promise<Float32Array>>>();
 const RECENT_QUERIES = 32;
+/** Phrases that arrived by import are embedded by the searches that follow. */
+const PHRASE_EMBED_BUDGET_MS = 1_000;
 
 function embedQuery(query: string): Promise<Float32Array> {
   const embedder = getBridgeEmbedder();
@@ -728,6 +739,8 @@ export async function bridgeSearchEntries(options: {
   shown?: number;
   threshold?: number;
   dbPath?: string;
+  /** How long this search may spend embedding new search phrases. */
+  phraseBudgetMs?: number;
 }): Promise<{
   success: boolean;
   results: {
@@ -763,6 +776,7 @@ export async function bridgeSearchEntries(options: {
     if (index.count(namespace) > 0) {
       try {
         queryEmbedding = await embedQuery(queryStr);
+        await fillPhraseVectors(ctx.db, index, namespace, options.phraseBudgetMs ?? PHRASE_EMBED_BUDGET_MS);
       } catch {
         // Fall back to keyword search
       }

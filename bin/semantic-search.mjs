@@ -102,12 +102,31 @@ async function getDb() {
   return openBackend(projectRoot, { create: false, readOnly: true });
 }
 
+/** Search phrase → its similarity. An entry is as close as its closest phrase (#1574). */
+function phraseSimilarities(db, queryEmbedding) {
+  const similarities = new Map();
+  let stmt;
+  try {
+    stmt = db.prepare('SELECT phrase, embedding FROM search_phrase_vectors');
+  } catch {
+    return similarities; // no entry has phrases yet
+  }
+  while (stmt.step()) {
+    const row = stmt.getAsObject();
+    similarities.set(row.phrase, cosineSimilarity(queryEmbedding, JSON.parse(row.embedding)));
+  }
+  stmt.free();
+  return similarities;
+}
+
 async function semanticSearch(queryText, options = {}) {
   const { limit = 5, namespace: ns = null, threshold: th = 0.3 } = options;
   const startTime = performance.now();
 
   const db = await getDb();
   const queryEmbedding = await generateQueryEmbedding(queryText);
+
+  const similarities = phraseSimilarities(db, queryEmbedding);
 
   let sql = `
     SELECT id, key, namespace, content, embedding, embedding_model, metadata
@@ -136,15 +155,16 @@ async function semanticSearch(queryText, options = {}) {
       const embedding = JSON.parse(entry.embedding);
       if (!Array.isArray(embedding) || embedding.length !== EMBEDDING_DIMS) continue;
 
-      const similarity = cosineSimilarity(queryEmbedding, embedding);
-      if (similarity < th) continue;
-
       let metadata = {};
       try {
         metadata = JSON.parse(entry.metadata || '{}');
       } catch (err) {
         if (debug) console.error(`[semantic-search] metadata parse failed for ${entry.key}: ${err.message}`);
       }
+
+      const phrases = Array.isArray(metadata?.triggers) ? metadata.triggers : [];
+      const similarity = Math.max(cosineSimilarity(queryEmbedding, embedding), ...phrases.map((p) => similarities.get(p) ?? 0));
+      if (similarity < th) continue;
 
       results.push({
         key: entry.key,

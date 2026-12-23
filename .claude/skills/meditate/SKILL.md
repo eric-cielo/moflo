@@ -44,7 +44,7 @@ Before anything else, search the `learnings` namespace for the session's main to
 mcp__moflo__memory_search { query: "<bare keywords from the session / focus arg>", namespace: "learnings" }
 ```
 
-Pivot the query on bare symbols/keywords, not a sentence. Note any hit at similarity ≥ 0.80 — those are existing entries you will **update** rather than duplicate.
+Pivot the query on bare symbols/keywords, not a sentence. Note any hit that states a lesson from this session — those are existing entries you will **update** rather than duplicate.
 
 ## Step 1 — Review the session
 
@@ -77,9 +77,9 @@ Aim for a **handful of high-signal items, not an exhaustive log.** Three lessons
 For **each** candidate lesson:
 
 1. **Dedup-search** the `learnings` namespace at the lesson's bare keywords (reuse Step 0 hits where they apply).
-2. **Decide** from the top hit:
-   - **≥ 0.80 and same fact** → it already exists. **Update** it: `memory_store` with the **same key** (upsert), merging any new nuance. Do not create a near-duplicate (per `feedback_no_layered_workarounds` — duplicate memories are debt).
-   - **< 0.80 or a genuinely distinct fact** → store new with a fresh descriptive key.
+2. **Decide** by reading the top three hits. Compare what they say, not their scores: the same fact in other words can score low.
+   - **Same fact** → it already exists. **Update** it: `memory_store` with the **same key** (upsert), merging any new nuance. Leave `triggers` out to keep the ones it has; to add one, read the present list with `memory_retrieve` and send the whole list. Do not create a near-duplicate (per `feedback_no_layered_workarounds` — duplicate memories are debt).
+   - **A genuinely distinct fact** → store new with a fresh descriptive key.
 3. **Store:**
 
 ```
@@ -87,9 +87,12 @@ mcp__moflo__memory_store {
   namespace: "learnings",
   key: "<stable descriptive slug, e.g. pattern:daemon-port-resolver or gotcha:windows-spell-path>",
   value: "<the lesson> — Why: <why it matters>. How to apply: <what to do next time>.",
+  triggers: ["<the symptom or error text>", "<the question a later session would ask>"],
   tags: ["<topic>", "<area>", "source:meditate-manual"]
 }
 ```
+
+Give two to five `triggers`, each one fact in the words of someone who does not know the answer yet. Search matches each on its own; it does not look at tags.
 
 Always include the `source:meditate-manual` tag — it lets the Luminarium "Learnings" panel attribute each lesson to `/meditate` vs the automatic auto-meditate distill. Keep keys stable and descriptive so the next `/meditate` updates rather than re-adds. In `--preview` mode, **stop here** — print the candidates and their would-be keys/dedup verdicts, write nothing.
 
@@ -101,7 +104,7 @@ End with a compact ledger of what happened — one line per item:
 🪞 Reflection (focus: <focus or "whole session">)
   + stored   pattern:daemon-port-resolver
   ~ updated  gotcha:windows-spell-path (merged new nuance)
-  = skipped  feedback_cross_platform_mandatory (already covers this, sim 0.91)
+  = skipped  feedback_cross_platform_mandatory (already covers this)
 3 reviewed · 1 stored · 1 updated · 1 skipped
 ```
 

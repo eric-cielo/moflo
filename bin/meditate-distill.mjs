@@ -4,7 +4,7 @@
  * launcher (never inline — the launcher's contract is spawn-and-exit). Runs ONE
  * bounded headless `claude --print`, on the user's own model, that executes #1187's /meditate
  * distillation over the ledger one-liners (NOT the transcript): dedup-search
- * `learnings` (≥0.80 → update same key), store via memory_store. Because the
+ * `learnings` (same fact → update same key), store via memory_store. Because the
  * headless session calls memory_store itself, writes route through the daemon
  * single-writer chokepoint (#981) — writer-safe, no raw cross-process db write.
  *

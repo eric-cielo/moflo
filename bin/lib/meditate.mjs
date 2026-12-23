@@ -14,7 +14,7 @@
  *   - DISTILL happens at the NEXT session-start. The launcher fire-and-forgets a
  *     detached process that runs ONE bounded headless `claude --print`
  *     executing #1187's /meditate distillation over the ledger one-liners —
- *     dedup-search `learnings` (≥0.80 → update same key), store via memory_store
+ *     dedup-search `learnings` (same fact → update same key), store via memory_store
  *     (routes through the daemon = writer-safe). The model is a FORMATTER, not a
  *     judge: the durability gate already passed upstream in the live model, so
  *     unattended runs cannot pollute `learnings` with junk.
@@ -454,7 +454,7 @@ function capEntries(entries) {
  * dedup-on-append prevents the same lesson landing twice. Dedup is best-effort
  * (read-then-write, not a transaction): correct because Claude Code serialises a
  * session's Stop hooks, so there is no concurrent writer to race against. The
- * distill's separate semantic dedup (≥0.80) is the real backstop.
+ * distill's separate semantic dedup is the real backstop.
  *
  * @param {string} projectRoot
  * @param {Array<{lesson: string, kind?: string, sessionId?: string|null}>} captures
@@ -518,7 +518,7 @@ export const NO_MEMORY_TOOLS = 'MEMORY TOOLS UNAVAILABLE';
 
 /**
  * Build the bounded headless distillation prompt over the pending ledger
- * entries. Reuses the `/meditate` protocol (search → dedup ≥0.80 → store) rather
+ * entries. Reuses the `/meditate` protocol (search → dedup → store) rather
  * than forking it, and instructs writes through the MCP memory tools so they
  * route via the daemon single-writer chokepoint (#981) — writer-safe.
  *
@@ -535,9 +535,9 @@ export function buildDistillPrompt(entries) {
     numbered,
     ``,
     `Procedure — reuse the /meditate protocol, do not invent a new one:`,
-    `1. For EACH candidate, call mcp__moflo__memory_search { namespace: "learnings", query: <bare keywords>, threshold: 0.6, limit: 5 }.`,
-    `2. If the top hit is the SAME fact at similarity >= 0.80, call mcp__moflo__memory_store with that SAME key (upsert), merging any new nuance — do NOT create a near-duplicate.`,
-    `3. Otherwise call mcp__moflo__memory_store { namespace: "learnings", key: <stable descriptive slug>, value: "<lesson> — Why: <why it matters>. How to apply: <what to do next time>.", tags: [<topic>, <area>] }.`,
+    `1. For EACH candidate, call mcp__moflo__memory_search { namespace: "learnings", query: <bare keywords>, threshold: 0.3, limit: 5 }.`,
+    `2. Judge the hits by what they say, not by their score. If one states the SAME fact, call mcp__moflo__memory_store with that SAME key (upsert), merging any new nuance, and leave out triggers so its present ones stay — do NOT create a near-duplicate.`,
+    `3. Otherwise call mcp__moflo__memory_store { namespace: "learnings", key: <stable descriptive slug>, value: "<lesson> — Why: <why it matters>. How to apply: <what to do next time>.", triggers: [<2-5 symptoms, error texts or questions this lesson answers, one fact each>], tags: [<topic>, <area>] }.`,
     `   PROVENANCE (#1203): every memory_store you make — both the step-2 upsert and the step-3 new write — MUST include the tag "source:auto-meditate" in its tags array, so the Luminarium "Learnings" panel can attribute these to the automatic distill pass.`,
     `4. Skip any candidate that does not clear the durability bar below, or that merely restates an existing entry.`,
     ``,

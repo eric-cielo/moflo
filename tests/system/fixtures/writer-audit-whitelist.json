@@ -108,6 +108,16 @@
    "notes": "flo memory audit-learnings (#1466). Mutations route through the deleteEntry chokepoint with no dbPath, so the #981 daemon preamble applies and a durable namespace archives via archiveDurableRow. The audit pattern hit is the read side: one direct SELECT over learnings rows for embedding + access_count, which no MCP read surface exposes. Read-only, same shape as learnings-overview.ts."
   },
   {
+   "file": "src/cli/memory/phrase-vectors.ts",
+   "classification": "daemon-rpc",
+   "notes": "Derived vectors of search phrases (#1574), in their own table. Runs only inside the bridge and the store fallback, on the connection those already hold; the vectors are recomputed when lost."
+  },
+  {
+   "file": "src/cli/commands/memory-curate.ts",
+   "classification": "daemon-rpc",
+   "notes": "flo memory curate (#1574). Live writes go through the storeEntry and deleteEntry chokepoints with no dbPath, so the daemon preamble applies. Direct access is one read-only SELECT over learnings, and archiveDurableRow against a temporary copy."
+  },
+  {
    "file": "src/cli/commands/doctor-checks-memory-access.ts",
    "classification": "daemon-rpc",
    "notes": "Probe seed routes via memory_store with chunk metadata in-band (#1064); chokepoint accepts metadata so no direct DB handle remains"

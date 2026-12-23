@@ -122,11 +122,11 @@ Use these four and no others. They are the same vocabulary the audit emits and t
 | **KEEP** | Still drives a decision you might make today | Nothing |
 | **RETIRE** | No durable lesson survives, or a machine gate now carries the rule | Delete the key |
 | **COMPRESS** | A durable lesson wrapped in dead detail, stale paths, or retired vocabulary | Store the trimmed text under the **same key** |
-| **MERGE** | Several entries cover one subject | Write one canonical entry, then delete the others |
+| **MERGE** | Several entries cover one subject | Write one canonical entry that keeps the others' wording as `triggers`, then delete the others |
 
-**`--apply` handles exactly one of these.** It archives RETIRE and nothing else — COMPRESS and MERGE both mean the content has to survive in some form, so no automated pass can perform them. That authoring is this skill's actual work; the CLI prints those entries and deliberately leaves them alone.
+**`flo memory audit-learnings --apply` handles exactly one of these.** It archives RETIRE and nothing else — COMPRESS and MERGE both mean the content has to survive in some form, so no automated pass can write them. That authoring is this skill's actual work. `flo memory curate` in Phase 7 carries out what you wrote.
 
-`--apply` also never archives an entry that other entries were nominated as duplicates *of*. The cluster representative is the survivor by construction.
+The audit's `--apply` also never archives an entry that other entries were nominated as duplicates *of*. The cluster representative is the survivor by construction.
 
 Record the verdict and a one-line reason for every entry you touch. A pass that cannot say why it retired something is a pass nobody can audit later.
 
@@ -151,21 +151,49 @@ The move case is the common one and the expensive one to get wrong. Treating "de
 
 **Near-duplicate clusters.** MERGE candidates, never delete lists. A cluster shares a *subject*; its members often state different facts about it. Write one entry covering the subject, keeping every distinct fact, then delete the members it replaced.
 
+**Differently worded duplicates each answer different searches.** A merge without their wording as `triggers` makes the store smaller and the search worse. Phase 7 carries the wording over for you.
+
 ## Phase 7 — Get approval, then apply
 
 Show the user the verdict list before writing anything: counts per verdict, and **every RETIRE and MERGE-delete by key**. Wait for explicit approval. Under `--audit-only`, stop here.
 
-Apply in this order:
+**Merges and rewrites go through a plan file**, which measures the result before it touches the store. Write it outside the tracked tree, for example `.moflo/curation-plan.json`:
+
+```json
+{
+  "queries": [
+    { "query": "daemon exits at once on Windows", "expect": ["windows-spawn-shell"] },
+    { "query": "EACCES when opening the port", "expect": ["windows-reserved-ports"] }
+  ],
+  "merge": [
+    { "into": "windows-daemon-start", "from": ["windows-spawn-shell", "windows-reserved-ports"], "value": "<the canonical text>" }
+  ],
+  "rewrite": [{ "key": "release-order", "value": "<the trimmed text>" }],
+  "retire": ["one-shot-audit-findings"]
+}
+```
+
+- **`queries`** are searches a later session would type while working, not the entries' own words. `expect` names the entries that answer them today. Write at least one per merged entry, before writing the merged text. 30 or more in all gives a number worth trusting.
+- **`from`** may name entries that were already deleted, which repairs an earlier merge. Their wording becomes triggers of `into`.
+
+```bash
+flo memory curate --plan .moflo/curation-plan.json          # on a copy: top-3 and top-8 before and after
+flo memory curate --plan .moflo/curation-plan.json --apply  # the same, then writes, if nothing got worse
+```
+
+The command refuses `--apply` when fewer searches find their entry. Fix the plan: add `triggers` in the words of the lost searches, or merge less. NEVER drop the lost searches from `queries`.
+
+**A pass with only a few COMPRESS and RETIRE verdicts** can use single writes instead:
 
 ```
-# 1. COMPRESS and the canonical entry of each MERGE — writes first.
+# 1. COMPRESS — writes first.
 mcp__moflo__memory_store  { namespace: "learnings", key: "<same key>", value: "<trimmed text>" }
 
-# 2. RETIRE and the members each MERGE replaced.
+# 2. RETIRE.
 mcp__moflo__memory_delete { namespace: "learnings", key: "<key>" }
 ```
 
-**Write before you delete.** An interrupted merge then leaves the knowledge in two places rather than in none.
+**Write before you delete.** `curate` does the same: an interrupted merge then leaves the knowledge in two places rather than in none.
 
 **Pass `namespace` explicitly on every call.** A delete without it addresses a different namespace's key, or no key at all.
 

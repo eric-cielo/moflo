@@ -9,6 +9,8 @@
  * @module memory/entries-read
  */
 
+import { phraseSimilarities } from './phrase-vectors.js';
+import { phrasesOf } from './search-phrases.js';
 import * as fs from 'fs';
 import { errorDetail } from '../shared/utils/error-detail.js';
 import { memoryDbPath } from '../services/moflo-paths.js';
@@ -35,6 +37,8 @@ export async function searchEntries(options: {
   shown?: number;
   threshold?: number;
   dbPath?: string;
+  /** See `bridgeSearchEntries`. Not sent to the daemon. */
+  phraseBudgetMs?: number;
 }): Promise<{
   success: boolean;
   results: {
@@ -141,8 +145,12 @@ export async function searchEntries(options: {
     // retrieval before answering short (#1468), so a shortfall here means the
     // entries genuinely are not in the index rather than that the namespace
     // filter starved a global top-k.
+    const db = openDaemonDatabase(dbPath);
+    const similarities = phraseSimilarities(db, queryEmbedding);
     const hnswResults = await searchHNSWIndex(queryEmbedding, { k: limit, namespace });
-    if (hnswResults && hnswResults.length >= limit) {
+    // It knows nothing of search phrases (#1574), so it cannot answer alone when there are any.
+    if (hnswResults && hnswResults.length >= limit && similarities.size === 0) {
+      db.close();
       // Filter by threshold
       const filtered = hnswResults.filter(r => r.score >= threshold);
       return {
@@ -153,8 +161,6 @@ export async function searchEntries(options: {
     }
 
     // Fall back to brute-force SQLite search via the unified factory.
-    const db = openDaemonDatabase(dbPath);
-
     // Get entries with embeddings
     // #1201 — recency-ordered candidate cap (see searchCandidateCap). A bare
     // LIMIT truncated by rowid, hiding recent non-code-map namespaces from a
@@ -187,6 +193,7 @@ export async function searchEntries(options: {
             // Invalid embedding, use keyword score
           }
         }
+        for (const phrase of phrasesOf(metadataJson)) score = Math.max(score, similarities.get(phrase) ?? 0);
 
         // Skip entries without valid semantic embeddings — keyword fallback
         // produces misleading 0.500 scores that degrade search quality.
