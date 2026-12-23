@@ -44,6 +44,7 @@ Subprocess writers that operate on the on-disk DB. Per #1054, these MUST run wit
 | File:Line | Trigger | Current state |
 |-----------|---------|---------------|
 | `bin/migrations/strip-context-preambles.mjs:94` | Launcher pre-boot (§3e-1057) | ✓ Daemon-offline by ordering — runs before §4 daemon spawn (#1057) |
+| `bin/migrations/restart-lesson-usage.mjs` | Launcher pre-boot (§3e-1057) | ✓ Daemon-offline by ordering (#1057) |
 | `bin/migrations/purge-doc-entries.mjs:50` | Launcher pre-boot (§3e-1057) | ✓ Daemon-offline by ordering (#1057) |
 | `bin/migrations/knowledge-purge.mjs:104` | Launcher pre-boot (§3e-1057) | ✓ Daemon-offline by ordering (#1057) |
 | `bin/migrations/knowledge-to-learnings.mjs:122` | Launcher pre-boot (§3e-1057) | ✓ Daemon-offline by ordering (#1057) |

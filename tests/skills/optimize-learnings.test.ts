@@ -144,6 +144,10 @@ describe('optimize-learnings skill', () => {
       expect(body).toContain('flo memory audit-learnings');
     });
 
+    it('records the finished review, which is what clears the healer reminder', () => {
+      expect(body).toContain('flo memory audit-learnings --reviewed');
+    });
+
     it('propagates with team-import before team-export', () => {
       expect(body).toContain('flo memory team-import');
       expect(body).toContain('flo memory team-export');

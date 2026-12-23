@@ -2653,6 +2653,7 @@ function runMigrationsAndAnnounce(runnerPath) {
     'knowledge-purge': 'removed legacy knowledge namespace rows',
     'purge-doc-entries': 'pruned legacy doc-* rows (chunk-only RAG, #1053)',
     'strip-context-preambles': 'stripped chunk preambles; embeddings will rebuild on next index pass (#1053)',
+    'restart-lesson-usage': 'restarted lesson usage counts, which included lessons that were never shown',
   };
 
   for (const line of raw.split(/\r?\n/)) {

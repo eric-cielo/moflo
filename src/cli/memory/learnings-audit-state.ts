@@ -6,6 +6,9 @@
  * importing CLI command machinery: the purge's run-summary count (#1495) skips
  * keys a human already judged, so the notice clears once the store is curated.
  *
+ * It also holds how many lessons the last finished review left. The date the usage counts
+ * restarted is read here too, from the migration manifest.
+ *
  * Local-only — never part of the shared artifact.
  *
  * @module memory/learnings-audit-state
@@ -13,6 +16,7 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
+import { mofloDir } from '../services/moflo-paths.js';
 import { atomicWriteFileSync } from '../shared/utils/atomic-file-write.js';
 import type { DecidedEntry } from './learnings-audit.js';
 
@@ -24,23 +28,56 @@ const AUDIT_STATE_VERSION = 1;
 interface AuditState {
   version: number;
   decided: Record<string, DecidedEntry>;
+  /** How many lessons were stored when someone last finished a review. */
+  reviewedCount?: number;
 }
 
 function stateFilePath(projectRoot: string): string {
-  return path.join(projectRoot, '.moflo', AUDIT_STATE_FILE);
+  return path.join(mofloDir(projectRoot), AUDIT_STATE_FILE);
+}
+
+function readState(projectRoot: string): AuditState {
+  const empty: AuditState = { version: AUDIT_STATE_VERSION, decided: {} };
+  try {
+    const parsed = JSON.parse(fs.readFileSync(stateFilePath(projectRoot), 'utf-8')) as AuditState;
+    return parsed?.version === AUDIT_STATE_VERSION && parsed.decided ? parsed : empty;
+  } catch {
+    // Absent, truncated, or hand-edited into invalid JSON. Losing the record
+    // costs one re-judgement; refusing to run over it costs the command.
+    return empty;
+  }
 }
 
 /** Read recorded verdicts. Any unreadable or stale-version file reads as empty. */
 export function readAuditState(projectRoot: string): Map<string, DecidedEntry> {
+  return new Map(Object.entries(readState(projectRoot).decided));
+}
+
+/**
+ * How many lessons the last review left, or undefined if none is recorded.
+ *
+ * A count and not a date: imported lessons keep their old date, and editing one
+ * gives it a new date, so dates cannot tell how many were added since.
+ */
+export function readReviewedCount(projectRoot: string): number | undefined {
+  return readState(projectRoot).reviewedCount;
+}
+
+/** Record that a review of the whole namespace is finished. Verdicts are kept. */
+export function markReviewed(projectRoot: string, lessonCount: number): void {
+  writeState(projectRoot, { ...readState(projectRoot), reviewedCount: lessonCount });
+}
+
+/** The migration that restarts usage counts, in `bin/migrations/`. */
+export const USAGE_RESTART_MIGRATION = 'restart-lesson-usage';
+
+/** When usage counts started over (epoch ms), or undefined if they never did. */
+export function readUsageCountedSince(projectRoot: string): number | undefined {
   try {
-    const raw = fs.readFileSync(stateFilePath(projectRoot), 'utf-8');
-    const parsed = JSON.parse(raw) as AuditState;
-    if (parsed?.version !== AUDIT_STATE_VERSION || !parsed.decided) return new Map();
-    return new Map(Object.entries(parsed.decided));
+    const manifest = JSON.parse(fs.readFileSync(path.join(mofloDir(projectRoot), 'migrations.json'), 'utf-8'));
+    return Date.parse(manifest?.[USAGE_RESTART_MIGRATION]?.ranAt) || undefined;
   } catch {
-    // Absent, truncated, or hand-edited into invalid JSON. Losing the record
-    // costs one re-judgement; refusing to run over it costs the command.
-    return new Map();
+    return undefined;
   }
 }
 
@@ -54,8 +91,11 @@ export function readAuditState(projectRoot: string): Map<string, DecidedEntry> {
  * concurrent writers cannot clobber each other's staging file either).
  */
 export function writeAuditState(projectRoot: string, decided: ReadonlyMap<string, DecidedEntry>): void {
+  writeState(projectRoot, { ...readState(projectRoot), decided: Object.fromEntries(decided) });
+}
+
+function writeState(projectRoot: string, state: AuditState): void {
   const file = stateFilePath(projectRoot);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const payload: AuditState = { version: AUDIT_STATE_VERSION, decided: Object.fromEntries(decided) };
-  atomicWriteFileSync(file, `${JSON.stringify(payload, null, 2)}\n`);
+  atomicWriteFileSync(file, `${JSON.stringify(state, null, 2)}\n`);
 }

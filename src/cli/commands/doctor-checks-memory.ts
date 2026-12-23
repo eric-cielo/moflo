@@ -12,6 +12,9 @@ import { errorDetail } from '../shared/utils/error-detail.js';
 import { openDaemonDatabase } from '../memory/daemon-backend.js';
 import type { HealthCheck } from './doctor-types.js';
 import { resolveStateRoot } from '../services/project-root.js';
+import { hasMemoryEntriesTable } from '../services/cherry-pick-learnings.js';
+import { LEARNINGS_NAMESPACE } from '../services/durable-key-rules.js';
+import { readReviewedCount } from '../memory/learnings-audit-state.js';
 
 /** Skew (cached / live count delta) above which the cache is treated as stale. */
 const VECTOR_STATS_SKEW_WARN_THRESHOLD = 0.2;
@@ -248,6 +251,44 @@ export async function checkMemorySearchIndex(): Promise<HealthCheck> {
       return { name, status: 'fail', message: `A repeated search read ${second.rowsRead} of ${total} entries again, so the index is not used` };
     }
     return { name, status: 'pass', message: `${total} entries, repeated search took ${second.searchTime}ms and read ${second.rowsRead}` };
+  } catch (e) {
+    return { name, status: 'warn', message: `Check failed: ${errorDetail(e, { firstLineOnly: true })}` };
+  }
+}
+
+/** Around this many lessons, a relevant one starts to be missing from search results. */
+export const LESSONS_BEFORE_REVIEW = 300;
+
+/** Suggests a clean-up once many lessons were added since the last review. */
+export async function checkLessonReview(projectRoot: string = resolveStateRoot()): Promise<HealthCheck> {
+  const name = 'Lesson Review';
+  try {
+    const dbPath = memoryDbCandidatePaths(projectRoot).find((p) => existsSync(p));
+    if (!dbPath) return { name, status: 'pass', message: 'No lessons yet' };
+
+    const db = openDaemonDatabase(dbPath);
+    let total: number;
+    try {
+      if (!hasMemoryEntriesTable(db)) return { name, status: 'pass', message: 'No lessons yet' };
+      const counts = db.exec(
+        `SELECT COUNT(*) AS total FROM memory_entries WHERE namespace = ? AND status = 'active'`,
+        [LEARNINGS_NAMESPACE],
+      );
+      total = Number(counts[0]?.values[0]?.[0] ?? 0);
+    } finally {
+      db.close();
+    }
+
+    const reviewed = readReviewedCount(projectRoot);
+    const added = Math.max(0, total - (reviewed ?? 0));
+    const state = reviewed === undefined ? 'no review recorded here' : `${added} added since the last review`;
+    if (added < LESSONS_BEFORE_REVIEW) return { name, status: 'pass', message: `${total} lessons, ${state}` };
+    return {
+      name,
+      status: 'warn',
+      message: `${total} lessons, ${state}. Weak ones can hide useful ones in searches`,
+      fix: 'Run /optimize-learnings in Claude Code. If they were reviewed in another checkout: flo memory audit-learnings --reviewed',
+    };
   } catch (e) {
     return { name, status: 'warn', message: `Check failed: ${errorDetail(e, { firstLineOnly: true })}` };
   }

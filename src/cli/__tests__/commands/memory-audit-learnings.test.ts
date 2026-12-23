@@ -28,6 +28,7 @@ import {
   JUDGE_STUB_ENV,
   readAuditState,
 } from '../../commands/memory-audit-learnings.js';
+import { readReviewedCount } from '../../memory/learnings-audit-state.js';
 import { CommandParser } from '../../parser.js';
 import type { CommandContext } from '../../types.js';
 
@@ -57,6 +58,7 @@ process.stdin.on('end', () => {
       promptLength: prompt.length,
       // Recorded so a test can prove the prompt never rode on the command line.
       argv: process.argv.slice(2),
+      model: process.env.ANTHROPIC_MODEL ?? null,
     }), 'utf-8');
   }
   const verdictFor = (k) =>
@@ -114,7 +116,8 @@ function seed(rows: SeedRow[]): void {
         [
           `id-${r.key}`,
           r.key,
-          r.content ?? `body for ${r.key}`,
+          // In backticks, so an entry does not read as general advice by accident.
+          r.content ?? `body for \`${r.key}\``,
           r.embedding ? JSON.stringify(r.embedding) : null,
           r.embedding ? DIM : null,
           updatedAt,
@@ -570,5 +573,48 @@ describe('flo memory audit-learnings (#1466)', () => {
     expect(data.counts.deadPath).toBe(0);
     expect(data.deadPathsScanned).toBe(false);
     expect(written.join('\n')).toContain('dead-path resolution skipped');
+  });
+});
+
+describe('the judge', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each([undefined, 'the-users-model'])('runs on the model the user chose (%s)', async (model) => {
+    vi.stubEnv('ANTHROPIC_MODEL', model);
+    seed([{ key: 'stale', updatedAt: now - 300 * DAY, accessCount: 0 }]);
+
+    await auditLearningsCommand.action(ctx());
+
+    expect(JSON.parse(fs.readFileSync(judgeLog, 'utf-8')).model).toBe(model ?? null);
+  });
+});
+
+describe('finishing a review', () => {
+  it('`--reviewed` records the number of lessons without judging or archiving anything', async () => {
+    seed([{ key: 'stale-retire', updatedAt: now - 300 * DAY, accessCount: 0 }]);
+
+    const result = await auditLearningsCommand.action(ctx({ reviewed: true, apply: true, force: true }));
+
+    expect(result.success).toBe(true);
+    expect(readReviewedCount(tmp)).toBe(1);
+    expect(statusOf('stale-retire')).toBe('active');
+    expect(fs.existsSync(judgeLog)).toBe(false);
+  });
+
+  it.each([
+    ['a day ago', 1, 0],
+    ['long ago', 91, 1],
+  ])('says so while usage counts are too new to trust (restarted %s)', async (_when, days, unused) => {
+    seed([{ key: 'plain', content: 'Think before acting.', updatedAt: now - 300 * DAY, accessCount: 0 }]);
+    const manifest = path.join(tmp, '.moflo', 'migrations.json');
+    fs.writeFileSync(manifest, JSON.stringify({ 'restart-lesson-usage': { ranAt: new Date(now - days * DAY).toISOString() } }));
+    try {
+      const { data } = await auditLearningsCommand.action(ctx({ judge: false }));
+      expect(data).toMatchObject({ counts: { general: 1, unused } });
+      expect((data as { unusedFrom?: number }).unusedFrom !== undefined).toBe(unused === 0);
+      expect(written.join('\n').includes('nothing counts as unused before')).toBe(unused === 0);
+    } finally {
+      fs.rmSync(manifest, { force: true });
+    }
   });
 });

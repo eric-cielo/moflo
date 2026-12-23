@@ -73,18 +73,22 @@ flo memory audit-learnings                 # dry by default — nominates, judge
 flo memory audit-learnings --no-judge      # mechanical nominations only, no model call
 ```
 
-Three passes nominate, and each is a review trigger rather than a verdict:
+Six passes nominate, and each is a review trigger rather than a verdict:
 
 | Bucket | What it found | What it cannot tell you |
 |--------|---------------|-------------------------|
 | **Near-duplicate** | Cosine similarity above the threshold to another entry | Whether the two state the *same* fact or different facts about one subject |
 | **Unused and old** | Never returned by a search, past the age floor | Whether it is unused because it is wrong, or because nobody has hit that situation yet |
 | **Superseded vocabulary** | Contains a term the project retired | Whether the entry is *about* the rename, in which case the old term is the point |
+| **Dead path reference** | Cites a path that resolves nowhere in the tree | Whether the file moved or was deleted — see Phase 6 |
+| **Run summary** | A key shaped like a ticket record | Whether the text also states a rule that helps a different task |
+| **Possibly general advice** | Names no file, command, or identifier | Whether it is advice Claude follows anyway, or a project decision written in plain words |
 
 Read the report's notes, not just its counts:
 
 - **Entries with no stored vector are invisible to the duplicate pass.** They are never nominated as duplicates no matter how redundant they are.
 - **`--unused-limit` caps the unused bucket.** When more entries matched than were nominated, the report says so. A cap is not coverage.
+- **"Unused" stays at 0 for 90 days after the usage counts restart.** The report gives the date it starts working again. A 0 there does not mean every entry is used.
 - **Already-decided entries are skipped.** Pass `--recheck` to re-examine them.
 
 The audit exits 0 whatever it finds. It is an advisory report, not a gate.
@@ -103,8 +107,9 @@ One question decides every entry:
 | A constraint with blast radius (platform, tenancy, money) | Session state, branch names, PR numbers |
 | A measured number that cost real effort to obtain | A restatement of an existing guidance rule |
 | A standing rule quoting the real cost someone paid | A rule now enforced by a lint, test, or CI gate |
+| A decision or preference a capable developer would not guess | General advice Claude follows without being told: "test your changes" |
 
-The last row on the right is easy to miss: once a machine gate prevents the failure, the entry restating the rule is carrying nothing. The gate is the source of truth.
+The machine-gate row is easy to miss: once a machine gate prevents the failure, the entry restating the rule is carrying nothing. The gate is the source of truth.
 
 An entry that fails the bar but contains one durable sentence is a **COMPRESS**, not a **RETIRE**. Extract the sentence; drop the rest.
 
@@ -125,9 +130,9 @@ Use these four and no others. They are the same vocabulary the audit emits and t
 
 Record the verdict and a one-line reason for every entry you touch. A pass that cannot say why it retired something is a pass nobody can audit later.
 
-## Phase 6 — Read for what the detectors miss
+## Phase 6 — Judge the common shapes
 
-The three buckets are cheap signals, not the whole surface. While reading a nominated entry, watch for these four shapes — no detector reports them, and they are visible on sight.
+The buckets are cheap signals, not the whole surface. While reading a nominated entry, watch for these four shapes.
 
 **Dead paths.** A path in the entry that resolves nowhere in the tree. Resolve the cause before judging: run `git log --diff-filter=D -- <path>` and search the tree for the file's basename.
 
@@ -191,7 +196,13 @@ git add .moflo/shared/learnings/
 
 Finally, re-run the **Phase 1 probes verbatim** and compare the top hits.
 
-## Phase 9 — Report what changed
+## Phase 9 — Record the review and report what changed
+
+```bash
+flo memory audit-learnings --reviewed
+```
+
+Run this only after a full pass, never under `--audit-only`. `flo healer` suggests a review once 300 learnings were added since the last one, and this command is what clears that reminder.
 
 State, in one block:
 

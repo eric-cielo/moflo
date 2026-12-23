@@ -59,10 +59,8 @@ import {
 // The verdict record moved to `memory/learnings-audit-state.ts` so the
 // session-start purge can read it (#1495); re-exported for existing callers.
 export { AUDIT_STATE_FILE, readAuditState, writeAuditState } from '../memory/learnings-audit-state.js';
-import { readAuditState, writeAuditState } from '../memory/learnings-audit-state.js';
+import { markReviewed, readAuditState, readUsageCountedSince, writeAuditState } from '../memory/learnings-audit-state.js';
 
-/** Cheap formatter/judge model — same tier the auto-meditate distill runs on. */
-const JUDGE_MODEL_ID = 'claude-haiku-4-5-20251001';
 /** Hard ceiling on the headless judge; killed past this. */
 const JUDGE_TIMEOUT_MS = 180_000;
 /** Narrowest read-only tool grant for the judge child. See `runJudge`. */
@@ -158,7 +156,8 @@ function runJudge(projectRoot: string, prompt: string): Promise<JudgeResult> {
           // Mark the child so its own hooks no-op (#860) — without this the
           // judge would trip the session-start indexer chain in every consumer.
           CLAUDE_CODE_HEADLESS: 'true',
-          ANTHROPIC_MODEL: JUDGE_MODEL_ID,
+          // No model override: the user's own model judges. A small one gave a
+          // different answer on each run, once retiring 14 useful lessons of 50.
         },
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
@@ -209,7 +208,7 @@ function unusedMinAgeMs(flag: unknown): number {
   return Number.isFinite(days) && days > 0 ? days * 24 * 60 * 60 * 1000 : DEFAULT_UNUSED_MIN_AGE_MS;
 }
 
-function printPlan(plan: AuditPlan, deadPathsScanned: boolean): void {
+function printPlan(plan: AuditPlan, deadPathsScanned: boolean, unusedFrom: number | undefined): void {
   output.writeln();
   output.writeln(output.bold('Nominations'));
   output.printTable({
@@ -223,6 +222,7 @@ function printPlan(plan: AuditPlan, deadPathsScanned: boolean): void {
       { bucket: 'Superseded vocabulary', count: plan.counts.superseded },
       { bucket: 'Dead path reference', count: plan.counts.deadPath },
       { bucket: 'Run summary (ticket-shaped key)', count: plan.counts.runSummary },
+      { bucket: 'Possibly general advice', count: plan.counts.general },
       { bucket: output.bold('To judge'), count: output.bold(String(plan.candidates.length)) },
     ],
   });
@@ -236,6 +236,10 @@ function printPlan(plan: AuditPlan, deadPathsScanned: boolean): void {
       `${plan.unusedCoverage.matched} entries are unused and old; the ${plan.unusedCoverage.nominated} `
       + 'least-recently-updated were nominated (--unused-limit to widen)',
     );
+  }
+  if (unusedFrom) {
+    // A zero in "Unused and old" would otherwise read as "everything is used".
+    notes.push(`usage counts restarted recently, so nothing counts as unused before ${new Date(unusedFrom).toISOString().slice(0, 10)}`);
   }
   if (plan.alreadyDecided > 0) {
     notes.push(`${plan.alreadyDecided} already carry a recorded verdict (--recheck to re-examine)`);
@@ -353,6 +357,12 @@ export const auditLearningsCommand: Command = {
       default: false,
     },
     {
+      name: 'reviewed',
+      description: 'Record that you finished a review, which clears the healer reminder',
+      type: 'boolean',
+      default: false,
+    },
+    {
       name: 'duplicate-threshold',
       description: `Cosine similarity for near-duplicates (default ${DEFAULT_DUPLICATE_THRESHOLD})`,
       type: 'number',
@@ -385,6 +395,7 @@ export const auditLearningsCommand: Command = {
     { command: 'flo memory audit-learnings --no-judge', description: 'Mechanical nominations only, no model call' },
     { command: 'flo memory audit-learnings --no-dead-paths', description: 'Skip the path-resolution pass' },
     { command: 'flo memory audit-learnings --apply', description: 'Archive the entries judged RETIRE' },
+    { command: 'flo memory audit-learnings --reviewed', description: 'Record that a review is finished' },
   ],
   action: async (ctx: CommandContext): Promise<CommandResult> => {
     try {
@@ -430,12 +441,24 @@ async function runAudit(ctx: CommandContext): Promise<CommandResult> {
       db.close();
     }
 
+    if (ctx.flags.reviewed === true) {
+      markReviewed(projectRoot, rows.length);
+      if (asJson) output.printJson({ reviewed: true });
+      else output.printSuccess('Review recorded. The healer reminds you again when enough new learnings are stored.');
+      return { success: true, data: { reviewed: true } };
+    }
+
+    const usageCountedSince = readUsageCountedSince(projectRoot);
+    const minAgeMs = unusedMinAgeMs(ctx.flags.unusedMinAgeDays);
+    const canBeUnusedFrom = usageCountedSince ? usageCountedSince + minAgeMs : 0;
+    const unusedFrom = canBeUnusedFrom > Date.now() ? canBeUnusedFrom : undefined;
     const plan = buildAuditPlan(rows, {
+      usageCountedSince,
       duplicateThreshold: toPositiveNumber(ctx.flags.duplicateThreshold, DEFAULT_DUPLICATE_THRESHOLD),
       unusedLimit: toPositiveNumber(ctx.flags.unusedLimit, DEFAULT_UNUSED_LIMIT),
       judgeLimit: toPositiveNumber(ctx.flags.judgeLimit, DEFAULT_JUDGE_LIMIT),
       decided: decidedForPlan,
-      unusedMinAgeMs: unusedMinAgeMs(ctx.flags.unusedMinAgeDays),
+      unusedMinAgeMs: minAgeMs,
       // Injected rather than reached for: the detector is pure, so the tree it
       // resolves against is this layer's to supply. Omitted under
       // `--no-dead-paths`, which is what makes the pass not run at all.
@@ -447,7 +470,7 @@ async function runAudit(ctx: CommandContext): Promise<CommandResult> {
 
     if (!asJson) {
       if (!apply) output.writeln(output.warning('DRY RUN - No changes will be made'));
-      printPlan(plan, scanDeadPaths);
+      printPlan(plan, scanDeadPaths, unusedFrom);
       printDeadPaths(plan);
     }
 
@@ -492,6 +515,8 @@ async function runAudit(ctx: CommandContext): Promise<CommandResult> {
       nominated: plan.candidates.length,
       overflow: plan.overflow,
       deadPathsScanned: scanDeadPaths,
+      /** Set while the usage counts are too new to call anything unused (epoch ms). */
+      unusedFrom,
       deadPaths: plan.candidates
         .filter((c) => (c.deadPaths?.length ?? 0) > 0)
         .map((c) => ({ key: c.key, paths: c.deadPaths ?? [] })),
