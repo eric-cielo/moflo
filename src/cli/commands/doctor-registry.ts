@@ -59,6 +59,7 @@ import {
   checkEmbeddings,
   checkSemanticQuality,
   checkMemorySearchIndex,
+  checkLessonReview,
 } from './doctor-checks-memory.js';
 import { checkIntelligence } from './doctor-checks-intelligence.js';
 import { checkVersionFreshness } from './doctor-version.js';
@@ -126,6 +127,7 @@ export const allChecks: CheckFn[] = [
   checkBuildTools,
   checkSemanticQuality,
   checkMemorySearchIndex,
+  () => checkLessonReview(),
   checkIntelligence,
   checkSpellEngine,
   checkSubagentHealth,
@@ -213,6 +215,8 @@ export const componentMap: Record<string, CheckFn> = {
   'typescript': checkBuildTools,
   'tests': checkTestDirs,
   'search-index': checkMemorySearchIndex,
+  'lessons': () => checkLessonReview(),
+  'lesson-review': () => checkLessonReview(),
   'semantic': checkSemanticQuality,
   'quality': checkSemanticQuality,
   'intelligence': checkIntelligence,

@@ -258,6 +258,11 @@
    "notes": "Launcher pre-boot — S3 wraps invocation with explicit daemon-stop/start"
   },
   {
+   "file": "bin/migrations/restart-lesson-usage.mjs",
+   "classification": "daemon-offline",
+   "notes": "Launcher pre-boot, before the daemon starts"
+  },
+  {
    "file": "bin/migrations/purge-doc-entries.mjs",
    "classification": "daemon-offline",
    "notes": "Launcher pre-boot — S3 wraps invocation"

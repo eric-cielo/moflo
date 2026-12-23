@@ -764,6 +764,7 @@ flo diagnose --json              # JSON output for CI/automation
 | **Disk Space** | Sufficient free disk space (warns at 80%, fails at 90%) |
 | **TypeScript** | TypeScript compiler available |
 | **Memory Search Index** | A repeated search is answered from memory and does not read the database again |
+| **Lesson Review** | Suggests `/optimize-learnings` once 300 lessons were added since the last review |
 | **Semantic Quality** | Semantic search returns relevant, varied results with acceptable similarity scores |
 | **Intelligence** | SONA, ReasoningBank, PatternLearner, LoRA, EWC++, and RL subsystems are loaded |
 | **Spell Engine** | Core spell modules, step commands, loaders, and index are present |

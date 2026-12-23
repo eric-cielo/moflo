@@ -16,6 +16,7 @@ import {
   buildAuditPlan,
   buildJudgePrompt,
   findDuplicates,
+  findGeneral,
   findSuperseded,
   findUnused,
   parseVerdicts,
@@ -31,7 +32,8 @@ const NOW = 1_800_000_000_000;
 function row(overrides: Partial<AuditRow> & { key: string }): AuditRow {
   return {
     id: `id-${overrides.key}`,
-    content: `content for ${overrides.key}`,
+    // In backticks, so an entry does not read as general advice by accident.
+    content: `content for \`${overrides.key}\``,
     embedding: null,
     createdAt: NOW - 10 * DAY,
     updatedAt: NOW - 10 * DAY,
@@ -127,6 +129,41 @@ describe('findUnused', () => {
     const found = findUnused(rows, { now: NOW, minAgeMs: 90 * DAY, limit: 2 });
 
     expect(found.map((r) => r.key)).toEqual(['oldest', 'middle']);
+  });
+
+  it('waits the full age limit after the counts restarted, or every old entry would read as unused', () => {
+    const rows = [row({ key: 'old', accessCount: 0, updatedAt: NOW - 200 * DAY })];
+    const unusedWhen = (restarted: number) =>
+      findUnused(rows, { now: NOW, minAgeMs: 90 * DAY, usageCountedSince: NOW - restarted * DAY }).map((r) => r.key);
+
+    expect(unusedWhen(1)).toEqual([]);
+    expect(unusedWhen(89)).toEqual([]);
+    expect(unusedWhen(91)).toEqual(['old']);
+  });
+});
+
+describe('findGeneral', () => {
+  it.each([
+    'Reproduce a problem before you name its cause.',
+    'A passing check that finishes in seconds may not have run. Look at what it did, then trust it.',
+    'Ask the client before changing a price, and/or note why.',
+  ])('nominates advice that names nothing specific: %s', (content) => {
+    expect(findGeneral([row({ key: 'k', content })])).toHaveLength(1);
+  });
+
+  it.each([
+    ['code', 'Call `flush` before closing.'],
+    ['a path', 'Edit src/app/main before release.'],
+    ['a Windows path', 'Edit src\\app\\main before release.'],
+    ['a file name', 'Keep package.json sorted.'],
+    ['a slash command', 'Run /verify last.'],
+    ['an issue number', 'The lock broke once, see #1402.'],
+    ['a camelCase name', 'The bridge must call storeEntry once.'],
+    ['a snake_case name', 'Never reset access_count here.'],
+    ['a flag', 'Pass --force only in tests.'],
+    ['a version', 'Broken since 24.1 on one platform.'],
+  ])('skips an entry that names %s', (_what, content) => {
+    expect(findGeneral([row({ key: 'k', content })])).toEqual([]);
   });
 });
 
@@ -287,7 +324,7 @@ describe('buildJudgePrompt', () => {
       { now: NOW },
     );
 
-    expect(buildJudgePrompt(plan.candidates, NOW).length).toBeLessThan(3_000);
+    expect(buildJudgePrompt(plan.candidates, NOW).length).toBeLessThan(3_500);
   });
 });
 
@@ -476,5 +513,45 @@ describe('buildJudgePrompt — dead paths (#1479)', () => {
     expect(prompt).toContain('Never read one as RETIRE on sight');
     expect(prompt).toMatch(/The file MOVED.*COMPRESS/);
     expect(prompt).toMatch(/historical record.*KEEP/);
+  });
+});
+
+it.each(['a'.repeat(100_000), 'a-'.repeat(50_000), 'a.'.repeat(50_000)])(
+  'findGeneral stays fast on a long unbroken run',
+  (content) => {
+    const start = performance.now();
+    findGeneral([row({ key: 'k', content })]);
+    // A pattern that starts with a repeat takes several seconds here.
+    expect(performance.now() - start).toBeLessThan(1_000);
+  },
+);
+
+describe('general advice in the plan', () => {
+  const plain = 'Think before acting.';
+
+  it('is counted, explained to the judge, and never judged ahead of stronger evidence', () => {
+    const rows = [
+      row({ key: 'general-oldest', content: plain, updatedAt: NOW - 500 * DAY }),
+      row({ key: 'unused', content: 'Call `x`.', accessCount: 0, updatedAt: NOW - 200 * DAY }),
+    ];
+    const plan = buildAuditPlan(rows, { now: NOW, judgeLimit: 1 });
+
+    expect(plan.counts.general).toBe(1);
+    expect(plan.candidates.map((c) => c.key)).toEqual(['unused']);
+    expect(plan.overflow).toBe(1);
+
+    const prompt = buildJudgePrompt(buildAuditPlan(rows, { now: NOW }).candidates, NOW);
+    expect(prompt).toContain('names no file, command or identifier');
+    expect(prompt).toContain('A general flag means');
+    expect(prompt).toContain('is a reason to KEEP an entry');
+  });
+
+  it('is not nominated again once someone decided to keep it', () => {
+    const plan = buildAuditPlan([row({ key: 'k', content: plain })], {
+      now: NOW,
+      hashContent: (c) => c,
+      decided: new Map([['k', { verdict: 'KEEP' as AuditVerdict, hash: plain, at: NOW }]]),
+    });
+    expect(plan.candidates).toEqual([]);
   });
 });

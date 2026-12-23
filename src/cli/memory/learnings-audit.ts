@@ -10,9 +10,10 @@
  *
  * The shape that makes this affordable at that size is **mechanical filters
  * first, model judgement last**. The filters here do not decide anything — they
- * nominate. Four cheap passes (near-duplicate clustering over the embeddings
+ * nominate. Six cheap passes (near-duplicate clustering over the embeddings
  * already stored on the row, least-used-and-old ranking, retired-vocabulary
- * matching, and dead-path resolution) narrow ~1,500 entries to a few dozen, and
+ * matching, dead-path resolution, ticket-shaped keys, and advice that names
+ * nothing specific) narrow ~1,500 entries to a few dozen, and
  * only those go to a model. A full-store LLM sweep is the design this exists to
  * avoid.
  *
@@ -65,7 +66,7 @@ export interface AuditRow {
 }
 
 /** Why an entry was nominated. An entry can be nominated by more than one pass. */
-export type AuditBucket = 'duplicate' | 'unused' | 'superseded' | 'dead-path' | 'run-summary';
+export type AuditBucket = 'duplicate' | 'unused' | 'superseded' | 'dead-path' | 'run-summary' | 'general';
 
 /**
  * The verdict vocabulary, taken verbatim from the auto-memory decision table in
@@ -142,6 +143,8 @@ export interface AuditBucketCounts {
   deadPath: number;
   /** Keys shaped like a per-ticket run summary (#1495). */
   runSummary: number;
+  /** Entries that name nothing specific, so they may be general advice. */
+  general: number;
 }
 
 /**
@@ -210,6 +213,11 @@ export interface AuditPlanOptions {
    * nominations rather than every cited path read as dead.
    */
   deadPaths?: DeadPathScanOptions;
+  /**
+   * When the stored usage counts started over (epoch ms). A zero only means
+   * "unused" once that is `unusedMinAgeMs` ago. Omitted, the counts never restarted.
+   */
+  usageCountedSince?: number;
   /** Verdicts recorded by a previous `--apply`, keyed by entry key. */
   decided?: ReadonlyMap<string, DecidedEntry>;
   /** Stable content hash, injected so the module stays free of `node:crypto`. */
@@ -298,16 +306,45 @@ export function findDuplicates(
  */
 export function findUnused(
   rows: readonly AuditRow[],
-  options: { now: number; minAgeMs?: number; limit?: number },
+  options: { now: number; minAgeMs?: number; limit?: number; usageCountedSince?: number },
 ): AuditRow[] {
   const minAgeMs = options.minAgeMs ?? DEFAULT_UNUSED_MIN_AGE_MS;
   const limit = options.limit ?? DEFAULT_UNUSED_LIMIT;
   const cutoff = options.now - minAgeMs;
+  // Counts that restarted recently say nothing yet: every entry reads as zero.
+  if ((options.usageCountedSince ?? 0) > cutoff) return [];
 
   return rows
     .filter((r) => r.accessCount <= 0 && r.updatedAt <= cutoff)
     .sort((a, b) => a.updatedAt - b.updatedAt)
     .slice(0, Math.max(0, limit));
+}
+
+/**
+ * Signs that an entry is about something specific: code in backticks, a path or
+ * file name, a slash command, an issue number, an identifier, a flag or a version.
+ * No pattern starts with a repeat: that is slow on a long unbroken run, such as a pasted token.
+ */
+const SPECIFICS: readonly RegExp[] = [
+  /`[^`]+`/,
+  /[\w.-][\\/][\w.-]+[\\/]/,
+  /[\w-]\.(?:[cm]?[jt]sx?|json|ya?ml|md|py|go|rs|java|kt|cs|rb|php|sh|ps1|sql|toml|db)\b/i,
+  /(?:^|\s)\/[a-z][\w-]+/,
+  /#\d+/,
+  /[a-z0-9][A-Z]\w*|\w_\w/,
+  /(?:^|\s)--?[a-z][\w-]+/,
+  /\bv?\d+\.\d+/,
+];
+
+/**
+ * Find entries that name nothing specific. Advice such as "reproduce a bug before
+ * fixing it" reads this way, and a model follows it without being told.
+ *
+ * Weak evidence on purpose: a project decision written in plain prose reads the
+ * same way, so this only nominates and the verdict tells the two apart.
+ */
+export function findGeneral(rows: readonly AuditRow[]): AuditRow[] {
+  return rows.filter((row) => !SPECIFICS.some((sign) => sign.test(row.content)));
 }
 
 /** Escape a vocabulary term for use inside a RegExp. */
@@ -409,6 +446,7 @@ export function buildAuditPlan(
     now,
     minAgeMs: options.unusedMinAgeMs,
     limit: Number.POSITIVE_INFINITY,
+    usageCountedSince: options.usageCountedSince,
   });
   const unused = unusedMatched.slice(0, Math.max(0, options.unusedLimit ?? DEFAULT_UNUSED_LIMIT));
   for (const row of unused) nominate(row, 'unused');
@@ -434,18 +472,24 @@ export function buildAuditPlan(
   const runSummaries = pending.filter((row) => isRunSummaryKey(row.key));
   for (const row of runSummaries) nominate(row, 'run-summary');
 
+  const general = findGeneral(pending);
+  for (const row of general) nominate(row, 'general');
+
   const counts: AuditBucketCounts = {
     duplicate: duplicates.length,
     unused: unused.length,
     superseded: superseded.length,
     deadPath: deadPaths.length,
     runSummary: runSummaries.length,
+    general: general.length,
   };
 
   // Most-nominated first, then oldest — an entry three passes agree on is the
-  // one a bounded prompt should spend its budget on.
+  // one a bounded prompt should spend its budget on. `general` alone is the
+  // weakest evidence, so it never takes a place from another kind.
+  const onlyGeneral = (c: AuditCandidate): number => Number(c.buckets.length === 1 && c.buckets[0] === 'general');
   const ranked = [...byKey.values()].sort(
-    (a, b) => b.buckets.length - a.buckets.length || a.updatedAt - b.updatedAt,
+    (a, b) => b.buckets.length - a.buckets.length || onlyGeneral(a) - onlyGeneral(b) || a.updatedAt - b.updatedAt,
   );
   const candidates = ranked.slice(0, Math.max(0, judgeLimit));
 
@@ -472,11 +516,13 @@ function describeBuckets(candidate: AuditCandidate): string {
         `near-duplicate of "${candidate.duplicateOf}" (similarity ${(candidate.similarity ?? 0).toFixed(3)})`,
       );
     } else if (bucket === 'unused') {
-      parts.push('never returned by a search since usage recording began');
+      parts.push('never shown by a search since usage counting began');
     } else if (bucket === 'dead-path') {
       parts.push(`cites path(s) that resolve nowhere in the tree: ${(candidate.deadPaths ?? []).join(', ')}`);
     } else if (bucket === 'run-summary') {
       parts.push('key is shaped like a per-ticket run summary');
+    } else if (bucket === 'general') {
+      parts.push('names no file, command or identifier, so it may be general advice');
     } else {
       const terms = (candidate.supersededTerms ?? [])
         .map((t) => `"${t.from}" → "${t.to}"`)
@@ -520,7 +566,7 @@ export function buildJudgePrompt(candidates: readonly AuditCandidate[], now: num
     '| Verdict | When to apply |',
     '|---|---|',
     '| KEEP | The entry still drives a decision someone might make today. |',
-    '| RETIRE | Resolved incident, completed migration, or a rule now enforced by a lint/test/CI gate. |',
+    '| RETIRE | Resolved incident, completed migration, a rule now enforced by a lint/test/CI gate, or general advice. |',
     '| COMPRESS | Load-bearing but verbose; the durable signal fits in 1-3 sentences. |',
     '| MERGE | Restates another entry listed here; the two should become one. |',
     '',
@@ -531,6 +577,9 @@ export function buildJudgePrompt(candidates: readonly AuditCandidate[], now: num
     'If no — because the situation no longer arises, or a machine gate already prevents the',
     'failure — it is RETIRE. When genuinely unsure, answer KEEP: a wrongly kept entry costs',
     'a little search budget, a wrongly retired one costs the lesson.',
+    '',
+    'These are lessons for THIS project. Being specific to it, or an implementation detail of it,',
+    'is a reason to KEEP an entry, never to retire it.',
     '',
     'A near-duplicate flag is evidence, not a verdict: two entries can restate one rule',
     '(MERGE) or cover genuinely different cases that merely read alike (KEEP).',
@@ -548,6 +597,10 @@ export function buildJudgePrompt(candidates: readonly AuditCandidate[], now: num
     'A run-summary flag means the key looks like a ticket record ("flo-123-...", "...-done").',
     'What one ticket changed is git history, not a lesson: RETIRE it unless the content states a',
     'rule that would help a DIFFERENT task, in which case COMPRESS it down to that rule.',
+    '',
+    'A general flag means the entry names nothing specific. RETIRE it only if a capable developer',
+    'would do the same without being told ("test your changes", "handle errors"). KEEP it if it states',
+    'a decision or preference of this project, or a trap that a capable developer would fall into.',
     '',
     `Answer with exactly ${candidates.length} line(s), nothing else. One line per entry:`,
     '',

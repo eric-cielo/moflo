@@ -280,7 +280,7 @@ describe('#1495 run-summary classification', () => {
 
   it('flo memory audit-learnings nominates run summaries for a verdict', () => {
     const row = (key: string): AuditRow => ({
-      id: key, key, content: `c-${key}`, embedding: null, createdAt: T(0), updatedAt: Date.now(), accessCount: 5,
+      id: key, key, content: `c \`${key}\``, embedding: null, createdAt: T(0), updatedAt: Date.now(), accessCount: 5,
     });
     const plan = buildAuditPlan([row('flo-2595-thing-done'), row('real-lesson')]);
     expect(plan.counts.runSummary).toBe(1);

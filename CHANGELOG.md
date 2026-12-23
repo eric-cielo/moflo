@@ -13,7 +13,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   outranked them, so a lesson that would have prevented a mistake was often not shown. In a test on one past
   mistake, Claude avoided it in 6 of 6 sessions that got the extra lessons, and in 1 of 6 without them.
 - **Only lessons that Claude was shown count as used.** A search also counted the ones it left out, so
-  `flo memory audit-learnings` could rarely call a lesson unused. Counts already stored are not changed.
+  `flo memory audit-learnings` could rarely call a lesson unused. The counts
+  stored so far are wrong, so they restart once at the first session start after an upgrade. No lesson changes.
+
+### Added — a reminder to review saved lessons
+
+- **`flo healer` suggests `/optimize-learnings`** once 300 lessons were added since the last review. In tests,
+  relevant lessons started to drop out of search results at about that size.
+  `flo memory audit-learnings --reviewed` records a finished review; the skill runs it at the end.
+- **The audit also flags possible general advice**: lessons that name no file, command or identifier. As before,
+  a flag never removes anything by itself.
+- **The audit judges with your own model.** It always used a small one, which gave a different answer on each run:
+  on the same 50 lessons it once wanted to retire 14 useful ones and once none.
+- **"Unused" waits 90 days from the restart of the counts**, so old lessons are not all flagged at once.
 
 ### Changed — auto-meditate saves less
 
