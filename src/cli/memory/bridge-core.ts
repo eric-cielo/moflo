@@ -83,6 +83,7 @@ function getProjectRoot(): string {
   return _projectRoot;
 }
 
+import { missingEmbeddingCountSql } from './bridge-embedder.js';
 import { ControllerRegistry } from './controller-registry.js';
 import { errorDetail } from '../shared/utils/error-detail.js';
 import { generateId as mintId } from '../shared/utils/id.js';
@@ -758,10 +759,8 @@ export function refreshVectorStatsCache(dbPathOverride?: string): void {
       );
       namespaces = Number(nsRow?.n ?? 0);
 
-      const [missingRow] = execRows(
-        ctx.db,
-        "SELECT COUNT(*) as c FROM memory_entries WHERE status = 'active' AND embedding IS NULL",
-      );
+      const missingSql = missingEmbeddingCountSql();
+      const [missingRow] = execRows(ctx.db, missingSql.sql, missingSql.params);
       missing = Number(missingRow?.c ?? 0);
       queriesSucceeded = true;
     } catch {
