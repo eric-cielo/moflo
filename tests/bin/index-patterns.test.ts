@@ -120,6 +120,12 @@ describe('findHelpers', () => {
     }, 'slugify')?.content).toContain('Makes a URL-safe name.');
   });
 
+  it('finds an example for a name that contains a dollar sign', () => {
+    const use = "import { $get$ } from './http';\nconst user = $get$('/me');\n";
+    const found = helper({ 'src/http.ts': 'export function $get$(url: string) {}\n', 'src/a.ts': use, 'src/b.ts': use, 'src/c.ts': use }, '$get$')!;
+    expect(found.content).toContain("Example, from src/a.ts: const user = $get$('/me');");
+  });
+
   it('reads Windows line endings', () => {
     const crlf = (text: string) => text.replace(/\n/g, '\r\n');
     const found = helper({ 'src/lib/errors.ts': crlf(lib), 'src/a.ts': crlf(user), 'src/b.ts': crlf(user), 'src/c.ts': crlf(user) }, 'errorText')!;

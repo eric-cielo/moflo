@@ -153,7 +153,8 @@ function signatureAt(text, start) {
 
 /** A short line from `text` that uses `name`, or null. Imports and comments do not count. */
 function usageIn(text, name) {
-  const use = new RegExp(`(?<![\\w$.])${name.replace(/\$/g, '\\$')}\\s*[(<]|new\\s+${name.replace(/\$/g, '\\$')}\\b`);
+  const literal = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const use = new RegExp(`(?<![\\w$.])${literal}\\s*[(<]|new\\s+${literal}(?![\\w$])`);
   let best = null;
   for (const line of text.split('\n')) {
     if (!line.includes(name) || line.length > 200) continue;
