@@ -47,11 +47,6 @@ export type LocalWorkerType = 'map' | 'consolidate' | 'benchmark' | 'preload';
 export type SandboxMode = 'strict' | 'permissive' | 'disabled';
 
 /**
- * Model types for Claude Code
- */
-export type ModelType = 'sonnet' | 'opus' | 'haiku';
-
-/**
  * Output format for worker results
  */
 export type OutputFormat = 'text' | 'json' | 'markdown';
@@ -90,9 +85,6 @@ export interface HeadlessOptions {
 
   /** Sandbox profile: strict, permissive, or disabled */
   sandbox: SandboxMode;
-
-  /** Model to use: sonnet, opus, or haiku */
-  model?: ModelType;
 
   /** Maximum tokens for output */
   maxOutputTokens?: number;
@@ -173,9 +165,6 @@ export interface HeadlessExecutionResult {
 
   /** Estimated tokens used (if available) */
   tokensUsed?: number;
-
-  /** Model used for execution */
-  model: string;
 
   /** Sandbox mode used */
   sandboxMode: SandboxMode;
@@ -269,21 +258,6 @@ export const LOCAL_WORKER_TYPES: LocalWorkerType[] = [
 ];
 
 /**
- * Model tier → ANTHROPIC_MODEL value.
- *
- * Bare aliases (not pinned IDs) on purpose: Claude Code resolves `opus`/`sonnet`/
- * `haiku` to the current model for the consumer's auth provider at spawn time, so
- * this never goes stale on a model release and automatically tracks per-provider
- * defaults (e.g. on Claude Platform on AWS `opus` maps to a different version than
- * on the first-party API). Pin a full ID here only if a tier must be frozen.
- */
-const MODEL_IDS: Record<ModelType, string> = {
-  sonnet: 'sonnet',
-  opus: 'opus',
-  haiku: 'haiku',
-};
-
-/**
  * Tool allowlist for every headless worker. These workers are READ-ONLY by
  * design: they analyse the codebase and produce a report. Moflo persists their
  * stdout to `.moflo/reports/<type>.<ext>` itself (see `executeInternal`), so
@@ -337,7 +311,6 @@ Provide insights as JSON:
   "insights": ["..."]
 }`,
       sandbox: 'strict',
-      model: 'opus',
       outputFormat: 'json',
       contextPatterns: ['**/*.ts', '**/CLAUDE.md', '**/README.md'],
       timeoutMs: 15 * 60 * 1000,
@@ -361,7 +334,6 @@ Provide insights as JSON:
 
 Provide before/after code examples.`,
       sandbox: 'permissive',
-      model: 'sonnet',
       outputFormat: 'markdown',
       contextPatterns: ['src/**/*.ts'],
       timeoutMs: 10 * 60 * 1000,
@@ -385,7 +357,6 @@ Provide before/after code examples.`,
 
 Provide comprehensive report.`,
       sandbox: 'strict',
-      model: 'opus',
       outputFormat: 'markdown',
       contextPatterns: ['src/**/*.ts'],
       timeoutMs: 15 * 60 * 1000,
@@ -456,13 +427,6 @@ export function isHeadlessWorker(type: WorkerType): type is HeadlessWorkerType {
  */
 export function isLocalWorker(type: WorkerType): type is LocalWorkerType {
   return LOCAL_WORKER_TYPES.includes(type as LocalWorkerType);
-}
-
-/**
- * Get model ID from model type
- */
-export function getModelId(model: ModelType): string {
-  return MODEL_IDS[model];
 }
 
 /**
@@ -866,7 +830,6 @@ export class HeadlessWorkerExecutor extends EventEmitter {
       // Execute Claude Code headlessly
       const result = await this.executeClaudeCode(fullPrompt, {
         sandbox: headless.sandbox,
-        model: headless.model || 'sonnet',
         timeoutMs: headless.timeoutMs || this.config.defaultTimeoutMs,
         executionId,
         workerType,
@@ -895,7 +858,6 @@ export class HeadlessWorkerExecutor extends EventEmitter {
         parsedOutput,
         durationMs: Date.now() - startTime,
         tokensUsed: result.tokensUsed,
-        model: headless.model || 'sonnet',
         sandboxMode: headless.sandbox,
         workerType,
         timestamp: new Date(),
@@ -1141,7 +1103,6 @@ ${ioInstructions}`;
     prompt: string,
     options: {
       sandbox: SandboxMode;
-      model: ModelType;
       timeoutMs: number;
       executionId: string;
       workerType: HeadlessWorkerType;
@@ -1149,14 +1110,12 @@ ${ioInstructions}`;
     }
   ): Promise<{ success: boolean; output: string; tokensUsed?: number; error?: string }> {
     return new Promise((resolve) => {
+      // No model is set on purpose: workers use the one the user chose in Claude Code.
       const env: Record<string, string> = {
         ...(process.env as Record<string, string>),
         CLAUDE_CODE_HEADLESS: 'true',
         CLAUDE_CODE_SANDBOX_MODE: options.sandbox,
       };
-
-      // Set model
-      env.ANTHROPIC_MODEL = MODEL_IDS[options.model];
 
       // Spawn claude CLI process. Keep `--print` first and the prompt second
       // (callers/tests rely on argv[0]/argv[1]); the read-only allowlist is
@@ -1376,7 +1335,6 @@ ${ioInstructions}`;
       success: false,
       output: '',
       durationMs: 0,
-      model: 'unknown',
       sandboxMode: 'strict',
       workerType,
       timestamp: new Date(),

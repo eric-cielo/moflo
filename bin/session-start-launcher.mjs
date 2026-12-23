@@ -2886,7 +2886,7 @@ try {
 
 // Auto-meditate Stage 2 — DISTILL (#1198). Default-off. When enabled AND the
 // capture ledger holds un-distilled lessons, fire-and-forget the DETACHED
-// distill orchestrator — it runs ONE bounded headless Haiku /meditate over the
+// distill orchestrator — it runs ONE bounded headless /meditate over the
 // ledger one-liners and writes `learnings` via memory_store (daemon-routed,
 // writer-safe). The gate here is cheap (a config read + a ledger read); the
 // spawn + model call live entirely in the detached child, so the launcher's

@@ -14,7 +14,6 @@ import { mkdirSync, rmSync, writeFileSync, existsSync, readFileSync } from 'fs';
 import { resolve, join } from 'path';
 
 import {
-  HAIKU_MODEL_ID,
   INJECT_WINDOW_MS,
   INJECT_MAX_PER_SESSION,
   MAX_LEDGER_ENTRIES,
@@ -419,11 +418,5 @@ describe('buildDistillPrompt', () => {
   it('instructs the formatter to tag stored learnings with source:auto-meditate (#1203)', () => {
     const p = buildDistillPrompt([{ lesson: 'Alpha lesson.' }]);
     expect(p).toContain('source:auto-meditate');
-  });
-});
-
-describe('exported constants', () => {
-  it('Haiku model id is the cheap formatter model', () => {
-    expect(HAIKU_MODEL_ID).toBe('claude-haiku-4-5-20251001');
   });
 });

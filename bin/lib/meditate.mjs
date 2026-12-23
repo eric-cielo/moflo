@@ -12,10 +12,10 @@
  *     a durable lesson emerged. A Stop hook scrapes that tag into a JSON ledger.
  *     No moflo.db write, no dedup yet — the ledger is raw, high-quality material.
  *   - DISTILL happens at the NEXT session-start. The launcher fire-and-forgets a
- *     detached process that runs ONE bounded headless Haiku `claude --print`
+ *     detached process that runs ONE bounded headless `claude --print`
  *     executing #1187's /meditate distillation over the ledger one-liners —
  *     dedup-search `learnings` (≥0.80 → update same key), store via memory_store
- *     (routes through the daemon = writer-safe). Haiku is a FORMATTER, not a
+ *     (routes through the daemon = writer-safe). The model is a FORMATTER, not a
  *     judge: the durability gate already passed upstream in the live model, so
  *     unattended runs cannot pollute `learnings` with junk.
  *
@@ -37,8 +37,6 @@ import { resolve, join, dirname } from 'path';
 import { randomBytes } from 'crypto';
 
 // ── Tunables (exported for tests) ───────────────────────────────────────────
-/** Model used for the bounded distillation pass (cheap; Haiku is a formatter). */
-export const HAIKU_MODEL_ID = 'claude-haiku-4-5-20251001';
 /** Min gap between in-session capture directives — a debounce so a burst of
  *  signals in quick succession injects the directive at most once per window.
  *  Shorter window = more capture opportunities (and more injected context). */
@@ -515,8 +513,11 @@ export function markLedgerDistilled(projectRoot, ids) {
 
 // ── Stage 2: distill prompt (DRY with #1187 /meditate) ───────────────────────
 
+/** What the headless run answers when it cannot use the memory tools. */
+export const NO_MEMORY_TOOLS = 'MEMORY TOOLS UNAVAILABLE';
+
 /**
- * Build the bounded headless-Haiku distillation prompt over the pending ledger
+ * Build the bounded headless distillation prompt over the pending ledger
  * entries. Reuses the `/meditate` protocol (search → dedup ≥0.80 → store) rather
  * than forking it, and instructs writes through the MCP memory tools so they
  * route via the daemon single-writer chokepoint (#981) — writer-safe.
@@ -542,6 +543,7 @@ export function buildDistillPrompt(entries) {
     ``,
     DURABILITY_BAR,
     ``,
+    `If a memory tool is missing or you are not allowed to use it, stop and output only: ${NO_MEMORY_TOOLS}`,
     `When finished, output one line only: "distilled <new>, updated <merged>, skipped <n>".`,
   ].join('\n');
 }
