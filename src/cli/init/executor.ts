@@ -1658,9 +1658,6 @@ npx moflo swarm init --topology hierarchical --max-agents 8 --strategy specializ
 
 # Check status
 npx moflo swarm status
-
-# Monitor activity
-npx moflo swarm monitor
 \`\`\`
 
 ---

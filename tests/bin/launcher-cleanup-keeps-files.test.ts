@@ -57,6 +57,35 @@ describe('session start cleanup', () => {
     expect(listed).toEqual(expect.arrayContaining([SCRIPT, HELPER]));
   });
 
+  it('adds the script a new hook needs, but never replaces a helper the user changed', () => {
+    const TRACKER = '.claude/helpers/agent-tracker.cjs';
+    const service = 'node_modules/moflo/dist/src/cli/services/hook-wiring.js';
+    write(service, readFileSync(resolve(BIN, '..', service.replace('node_modules/moflo/', '')), 'utf-8'));
+    write('node_modules/moflo/.claude/helpers/agent-tracker.cjs', '// shipped tracker');
+    write('.claude/settings.json', '{}');
+    upgradeWith([HELPER], 'auto_update:\n  enabled: true\n  scripts: true\n  helpers: false\n');
+    expect(readFileSync(join(root, '.claude/settings.json'), 'utf-8')).toContain('agent-tracker.cjs');
+    expect(readFileSync(join(root, TRACKER), 'utf-8')).toBe('// shipped tracker');
+    expect(readFileSync(join(root, HELPER), 'utf-8')).toBe('{"mine":true}');
+
+    // Nothing left to repair in the settings, yet the script is gone, as after a failed copy.
+    rmSync(join(root, TRACKER));
+    upgradeWith([HELPER]);
+    expect(has(TRACKER)).toBe(true);
+  });
+
+  it('adds the scripts of hooks that regeneration puts back', () => {
+    for (const name of ['hook-wiring', 'hook-block-hash']) {
+      const rel = `dist/src/cli/services/${name}.js`;
+      write(`node_modules/moflo/${rel}`, readFileSync(resolve(BIN, '..', rel), 'utf-8'));
+    }
+    write('node_modules/moflo/.claude/helpers/subagent-start.cjs', '// shipped');
+    write('.claude/settings.json', '{}');
+    upgradeWith([], 'auto_update:\n  enabled: true\n  helpers: false\n  hook_block_drift: regenerate\n');
+    expect(readFileSync(join(root, '.claude/settings.json'), 'utf-8')).toContain('subagent-start.cjs');
+    expect(has('.claude/helpers/subagent-start.cjs')).toBe(true);
+  });
+
   it('records a content hash only for files it wrote, never for one the user may have edited', () => {
     upgradeWith([SCRIPT, HELPER], 'auto_update:\n  enabled: true\n  scripts: true\n  helpers: false\n');
     const entries = JSON.parse(readFileSync(join(root, '.moflo/installed-files.json'), 'utf-8')) as { path: string; sha256?: string }[];

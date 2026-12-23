@@ -21,6 +21,8 @@
  * Tables are created lazily if missing so the adapter works on older DBs.
  */
 
+import { backfillExclusionSql } from '../memory/bridge-embedder.js';
+
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 const EMBEDDINGS_VERSION_KEY = 'embeddings_version';
@@ -68,16 +70,26 @@ export interface SqlJsMemoryEntriesStoreOptions {
   targetModel?: string;
 }
 
-// SQL fragment shared by countItems / iterItems / hasIneligibleRows when the
-// store has a configured `targetModel`. Centralized so the eligibility rule
-// stays consistent across read paths — drift here re-opens #648's failure
-// mode where some queries treat a row as "done" while others don't.
-const ELIGIBILITY_AND_CLAUSE = 'AND (embedding_model IS NULL OR embedding_model != ?)';
+/**
+ * The rows a store with a `targetModel` still has to embed. Shared by every read
+ * path, so they agree on what is done (#648). Run records and opted-out rows have
+ * no embedding on purpose: without the exclusion each session embeds them, and the
+ * session-start cleanup then clears them again.
+ */
+function eligibility(targetModel: string | null): { sql: string; params: string[] } {
+  if (targetModel === null) return { sql: '', params: [] };
+  const skip = backfillExclusionSql();
+  return {
+    sql: `AND (embedding_model IS NULL OR embedding_model != ?) ${skip.sql}`,
+    params: [targetModel, ...skip.params],
+  };
+}
 
 export class SqlJsMemoryEntriesStore {
   readonly storeId: string;
   private inTransaction = false;
   private readonly targetModel: string | null;
+  private readonly eligible: { sql: string; params: string[] };
 
   constructor(
     private readonly db: SqlJsDatabase,
@@ -86,6 +98,7 @@ export class SqlJsMemoryEntriesStore {
   ) {
     this.storeId = `${dbFileName}:memory_entries`;
     this.targetModel = options.targetModel ?? null;
+    this.eligible = eligibility(this.targetModel);
     this.ensureTables();
   }
 
@@ -114,12 +127,12 @@ export class SqlJsMemoryEntriesStore {
    * and the migration short-circuits.
    */
   async countItems(): Promise<number> {
-    const baseSql = `SELECT COUNT(*) AS n FROM memory_entries
-                     WHERE content IS NOT NULL AND length(content) > 0`;
-    const sql = this.targetModel === null ? baseSql : `${baseSql} ${ELIGIBILITY_AND_CLAUSE}`;
-    const stmt = this.db.prepare(sql);
+    const stmt = this.db.prepare(
+      `SELECT COUNT(*) AS n FROM memory_entries
+       WHERE content IS NOT NULL AND length(content) > 0 ${this.eligible.sql}`,
+    );
     try {
-      if (this.targetModel !== null) stmt.bind([this.targetModel]);
+      stmt.bind(this.eligible.params);
       if (stmt.step()) {
         const row = stmt.getAsObject();
         return Number(row.n ?? 0);
@@ -141,11 +154,11 @@ export class SqlJsMemoryEntriesStore {
     if (this.targetModel === null) return false;
     const stmt = this.db.prepare(
       `SELECT 1 FROM memory_entries
-       WHERE content IS NOT NULL AND length(content) > 0 ${ELIGIBILITY_AND_CLAUSE}
+       WHERE content IS NOT NULL AND length(content) > 0 ${this.eligible.sql}
        LIMIT 1`,
     );
     try {
-      stmt.bind([this.targetModel]);
+      stmt.bind(this.eligible.params);
       return stmt.step();
     } finally {
       stmt.free();
@@ -158,24 +171,21 @@ export class SqlJsMemoryEntriesStore {
    * resume only on stragglers, and a finished run yields no rows at all.
    */
   async iterItems(afterId: string | null, limit: number): Promise<MigrationItemRow[]> {
-    const eligibilityClause = this.targetModel === null ? '' : ELIGIBILITY_AND_CLAUSE;
-
     const sql = afterId === null
       ? `SELECT id, content FROM memory_entries
          WHERE content IS NOT NULL AND length(content) > 0
-           ${eligibilityClause}
+           ${this.eligible.sql}
          ORDER BY id ASC LIMIT ?`
       : `SELECT id, content FROM memory_entries
          WHERE content IS NOT NULL AND length(content) > 0 AND id > ?
-           ${eligibilityClause}
+           ${this.eligible.sql}
          ORDER BY id ASC LIMIT ?`;
 
     const stmt = this.db.prepare(sql);
     try {
       const params: unknown[] = [];
       if (afterId !== null) params.push(afterId);
-      if (this.targetModel !== null) params.push(this.targetModel);
-      params.push(limit);
+      params.push(...this.eligible.params, limit);
       stmt.bind(params);
       const out: MigrationItemRow[] = [];
       while (stmt.step()) {

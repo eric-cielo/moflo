@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — no more "Upgrading moflo memory" at every session start
+
+- **moflo re-indexed its own run records at every start**, showed the upgrade notice again, and then removed them
+  from search. It now skips them.
+- **Session start now adds a hook's script if the project has none.** With `auto_update.helpers: false` and
+  install scripts blocked, every subagent start and stop showed an error. A helper you changed is never
+  overwritten.
+
+### Upgrading — if your package manager blocks install scripts
+
+If yours does (npm runs them by default), run
+`node node_modules/moflo/scripts/post-install-bootstrap.mjs` after upgrading and before you open Claude. Otherwise the
+previous version's session start runs once more, and it can delete `.claude/settings.json` if you had used
+`flo init upgrade`. Versions from this one on never delete it.
+
 ### Fixed — saved lessons reach Claude
 
 - **A memory search that names no namespace now adds up to 4 lessons to its results.** Guidance and code entries

@@ -1832,6 +1832,8 @@ try {
       emitWarning(`hook-wiring repair skipped (${errMessage(err)})`);
     }
 
+    addMissingHookHelpers(settings);
+
     if (dirty) {
       writeFileSync(settingsPath, JSON.stringify(settings, null, 2));
       emitMutation('updated .claude/settings.json', settingsChanges.join(', '));
@@ -1841,6 +1843,28 @@ try {
 } catch (err) {
   // #854: silent fail-loop hid hook breakage — surface so the user can act.
   emitWarning(`settings.json migration failed (${errMessage(err)})`);
+}
+
+// A hook may need a helper the project never got: `auto_update.helpers: false` with
+// install scripts blocked, or a failed copy. Without it the hook fails every time it
+// fires. Adds missing files only, so a helper the user changed is never overwritten.
+function addMissingHookHelpers(settings) {
+  const used = JSON.stringify(settings.hooks ?? {}).matchAll(/\.claude\/helpers\/([\w.-]+)/g);
+  for (const file of new Set([...used].map((m) => m[1]))) {
+    const dest = resolve(projectRoot, '.claude/helpers', file);
+    if (existsSync(dest)) continue;
+    const src = ['bin', '.claude/helpers']
+      .map((dir) => resolve(projectRoot, 'node_modules/moflo', dir, file))
+      .find((path) => existsSync(path));
+    if (!src) continue;
+    try {
+      mkdirSync(dirname(dest), { recursive: true });
+      writeFileSync(dest, readFileSync(src));
+      emitMutation('added a missing hook helper', file);
+    } catch (err) {
+      emitWarning(`could not add .claude/helpers/${file} (${errMessage(err)})`);
+    }
+  }
 }
 
 // ── 3a-vi. Hook-block drift detection (#881) ───────────────────────────────
@@ -1962,6 +1986,7 @@ async function runHookBlockDriftCheck() {
   // session's fast-path matches; otherwise reuse the stat we already have.
   let finalSettingsMtime = settingsStat.mtimeMs;
   if (regenerated) {
+    addMissingHookHelpers(settings);
     try { finalSettingsMtime = statSync(settingsPath).mtimeMs; } catch { /* keep prior */ }
   }
   // After successful regeneration consumerHash matches referenceHash by construction.
