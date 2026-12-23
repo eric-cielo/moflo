@@ -68,36 +68,6 @@ async function getRealStoreFunction() {
   return storeEntryFn;
 }
 
-// Bulk-store function — lazy loaded so module-eval doesn't drag the memory
-// stack through vitest. Returns null on load failure; callers fall back.
-let storeEntriesFn: ((items: Array<{
-  key: string;
-  value: string;
-  namespace?: string;
-  generateEmbeddingFlag?: boolean;
-  precomputedEmbedding?: Float32Array | number[];
-  tags?: string[];
-  ttl?: number;
-  upsert?: boolean;
-}>) => Promise<Array<{
-  success: boolean;
-  id: string;
-  embedding?: { dimensions: number; model: string };
-  error?: string;
-}>>) | null = null;
-
-async function getRealStoreEntriesFunction() {
-  if (!storeEntriesFn) {
-    try {
-      const { storeEntries } = await import('../memory/memory-initializer.js');
-      storeEntriesFn = storeEntries;
-    } catch {
-      storeEntriesFn = null;
-    }
-  }
-  return storeEntriesFn;
-}
-
 // =============================================================================
 // Neural Module Lazy Loaders (SONA, EWC++, LoRA, Flash Attention)
 // =============================================================================
@@ -642,7 +612,7 @@ export const hooksPostTask: MCPTool = {
   },
 };
 
-// Pretrain hook - repository analysis for intelligence bootstrap
+// Pretrain hook - reports a repository's coding conventions
 
 /** Recursively collect files matching given extensions up to a limit */
 function collectFiles(dir: string, extensions: Set<string>, limit: number, collected: string[] = []): string[] {
@@ -670,15 +640,6 @@ function collectFiles(dir: string, extensions: Set<string>, limit: number, colle
     }
   }
   return collected;
-}
-
-/** Simple hash for dedup */
-function simpleHash(str: string): string {
-  let h = 0;
-  for (let i = 0; i < str.length; i++) {
-    h = ((h << 5) - h + str.charCodeAt(i)) | 0;
-  }
-  return Math.abs(h).toString(36);
 }
 
 interface ExtractedPattern {
@@ -713,6 +674,7 @@ function extractPatterns(files: string[]): ExtractedPattern[] {
       continue;
     }
     const lines = content.split(/\r?\n/);
+    const isPython = extname(file) === '.py';
 
     for (const line of lines) {
       const trimmed = line.trim();
@@ -729,7 +691,7 @@ function extractPatterns(files: string[]): ExtractedPattern[] {
         importCounts.set(mod, (importCounts.get(mod) || 0) + 1);
       }
       // Python imports
-      const pyImport = trimmed.match(/^(?:from\s+(\S+)\s+import|import\s+(\S+))/);
+      const pyImport = isPython && trimmed.match(/^(?:from\s+(\S+)\s+import|import\s+(\S+))/);
       if (pyImport) {
         const mod = (pyImport[1] || pyImport[2]).split('.')[0];
         importCounts.set(mod, (importCounts.get(mod) || 0) + 1);
@@ -1032,14 +994,13 @@ function extractPatterns(files: string[]): ExtractedPattern[] {
 
 export const hooksPretrain: MCPTool = {
   name: 'hooks_pretrain',
-  description: 'Analyze repository to bootstrap intelligence (4-step pipeline)',
+  description: 'Report coding conventions found in a repository: imports, naming, error handling. Stores nothing; `flo-patterns` indexes the patterns that search uses.',
   inputSchema: {
     type: 'object',
     properties: {
       path: { type: 'string', description: 'Repository path' },
       depth: { type: 'string', description: 'Analysis depth (shallow, medium, deep)' },
       fileTypes: { type: 'string', description: 'Comma-separated file extensions to scan (default: ts,js,py,md)' },
-      skipCache: { type: 'boolean', description: 'Skip cached analysis' },
     },
   },
   handler: async (params: Record<string, unknown>) => {
@@ -1066,85 +1027,6 @@ export const hooksPretrain: MCPTool = {
     const patterns = extractPatterns(files);
     const judgeDuration = Date.now() - judgeStart;
 
-    // Phase 3: Distill - store patterns in memory DB
-    const distillStart = Date.now();
-    let patternsStored = 0;
-    let storageErrors = 0;
-    const storeFn = await getRealStoreFunction();
-    const storeManyFn = await getRealStoreEntriesFunction();
-    if (storeFn && patterns.length > 0) {
-      // One `extractedAt` per pretrain run so the bytes embedded in the batch
-      // match the bytes stored in the row exactly. Pretrain keys are
-      // deterministic content hashes — re-running must refresh, not throw
-      // UNIQUE(namespace, key) (#658), hence upsert.
-      const extractedAt = new Date().toISOString();
-      const texts: string[] = new Array(patterns.length);
-      const items: Array<{
-        key: string; value: string; namespace: string;
-        generateEmbeddingFlag: boolean; tags: string[]; upsert: boolean;
-        precomputedEmbedding?: Float32Array;
-      }> = new Array(patterns.length);
-      for (let i = 0; i < patterns.length; i++) {
-        const pattern = patterns[i];
-        const value = JSON.stringify({
-          type: pattern.type,
-          value: pattern.value,
-          count: pattern.count,
-          examples: pattern.examples,
-          filesAnalyzed: files.length,
-          extractedAt,
-        });
-        texts[i] = value;
-        items[i] = {
-          key: `pattern-${pattern.type}-${simpleHash(`${pattern.type}:${pattern.value}`)}`,
-          value,
-          namespace: 'patterns',
-          generateEmbeddingFlag: true,
-          tags: [pattern.type, 'pretrain', `depth-${depth}`],
-          upsert: true,
-        };
-      }
-
-      // Batch embed first — collapses N×fastembed (~200ms each) into one
-      // chunked call. On failure, storeFn embeds per-item as a fallback.
-      try {
-        const { bridgeEmbedAll } = await import('../memory/bridge-embedder.js');
-        const precomputed = await bridgeEmbedAll(texts);
-        for (let i = 0; i < items.length; i++) items[i].precomputedEmbedding = precomputed[i];
-      } catch {
-        // Leave precomputedEmbedding undefined — storeFn embeds per-item.
-      }
-
-      // Prefer the bulk-store path; it persists the sql.js DB once instead
-      // of N times. Fall back to per-entry calls when storeEntries is missing
-      // (test stubs that only mocked storeEntry).
-      if (storeManyFn) {
-        try {
-          const results = await storeManyFn(items);
-          for (const r of results) {
-            if (r.success) patternsStored++;
-            else storageErrors++;
-          }
-        } catch {
-          storageErrors += items.length;
-        }
-      } else {
-        for (const item of items) {
-          try {
-            await storeFn(item);
-            patternsStored++;
-          } catch {
-            storageErrors++;
-          }
-        }
-      }
-    }
-    const distillDuration = Date.now() - distillStart;
-
-    // Phase 4: Consolidate - summary
-    const consolidateStart = Date.now();
-    const consolidateDuration = Date.now() - consolidateStart;
-
     return {
       path: repoPath,
       depth,
@@ -1152,8 +1034,6 @@ export const hooksPretrain: MCPTool = {
       stats: {
         filesAnalyzed: files.length,
         patternsExtracted: patterns.length,
-        patternsStored,
-        storageErrors,
         patternTypes: patterns.map(p => p.type),
       },
       patterns: patterns.map(p => ({
@@ -1165,8 +1045,6 @@ export const hooksPretrain: MCPTool = {
       pipeline: {
         retrieve: { status: 'completed', filesFound: files.length, duration: retrieveDuration },
         judge: { status: 'completed', patternsFound: patterns.length, duration: judgeDuration },
-        distill: { status: storeFn ? 'completed' : 'skipped', stored: patternsStored, errors: storageErrors, duration: distillDuration },
-        consolidate: { status: 'completed', duration: consolidateDuration },
       },
       duration: Date.now() - startTime,
     };
@@ -1375,22 +1253,6 @@ export const hooksSessionStart: MCPTool = {
       // Bridge not available
     }
 
-    // Auto-pretrain when intelligence is cold (no patterns restored)
-    let pretrainResult: { ran: boolean; patternsStored?: number } = { ran: false };
-    const restoredCount = sessionMemory?.restoredPatterns ?? 0;
-    if (restoredCount === 0) {
-      try {
-        const result = await hooksPretrain.handler({
-          path: findProjectRoot(),
-          depth: 'shallow',
-        });
-        const stats = (result as Record<string, unknown>)?.stats as { patternsStored?: number } | undefined;
-        pretrainResult = { ran: true, patternsStored: stats?.patternsStored ?? 0 };
-      } catch {
-        pretrainResult = { ran: true, patternsStored: 0 };
-      }
-    }
-
     return {
       sessionId,
       started: new Date().toISOString(),
@@ -1403,7 +1265,6 @@ export const hooksSessionStart: MCPTool = {
       },
       daemon: daemonStatus,
       sessionMemory: sessionMemory || { controller: 'none', restoredPatterns: 0 },
-      pretrain: pretrainResult,
       previousSession: restoreLatest ? {
         id: `session-${Date.now() - 86400000}`,
         tasksRestored: sessionMemory?.restoredPatterns || 3,

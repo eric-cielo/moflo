@@ -62,7 +62,7 @@ describe('session-start-launcher — snapshot hydration pre-gate (#1244)', () =>
       // before-daemon ordering is load-bearing: the hydrated rows must exist
       // before the daemon builds its in-RAM HNSW index.
       const hydrateBlockAt = src.indexOf('3e-1244');
-      const bgAt = src.indexOf('starting background tasks (daemon, indexer, pretrain');
+      const bgAt = src.indexOf('starting background tasks (daemon, indexer');
       expect(hydrateBlockAt).toBeGreaterThan(-1);
       expect(bgAt).toBeGreaterThan(-1);
       expect(hydrateBlockAt).toBeLessThan(bgAt);

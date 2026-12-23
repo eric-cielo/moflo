@@ -71,9 +71,10 @@ describe('hooks.mjs indexing integration', () => {
     );
   });
 
-  it('index-all.mjs registers pretrain step', () => {
-    expect(indexAllContent).toMatch(/name:\s*'pretrain'/);
-    expect(indexAllContent).toContain("'hooks', 'pretrain'");
+  it('no background step runs `hooks pretrain`, which stored rows nothing could use', () => {
+    const hooks = readFileSync(resolve(__dirname, '../bin/hooks.mjs'), 'utf-8');
+    expect(indexAllContent).not.toContain("'pretrain'");
+    expect(hooks).not.toContain("'pretrain'");
   });
 
   it('index-all.mjs registers HNSW rebuild as final step', () => {

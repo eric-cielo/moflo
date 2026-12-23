@@ -562,7 +562,7 @@ export async function bridgeStoreEntries(items: Array<{
 
     // Validate the batch once as a single 'bulk-store' mutation. Per-item
     // 'store' validation would burn the 50/s rate budget on what the caller
-    // intends as one operation — pretrain's 56 patterns would trip the limit
+    // intends as one operation — a 56-row batch would trip the limit
     // halfway through. Upsert batches set bypassDedupe because identical
     // back-to-back upserts are intentional refresh, not accidental dups.
     const totalSize = items.reduce((acc, it) => acc + it.value.length, 0);

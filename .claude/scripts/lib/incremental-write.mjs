@@ -101,15 +101,16 @@ export function schemeTaggedContentHash(files, schemeVersion) {
  * @param {RegExp} [keyPattern] — optional second filter applied in JS after the
  *   SQL `LIKE`. Required whenever one caller's `keyPrefix` can be a string
  *   prefix of another's — see {@link applyIncrementalChunks}.
+ * @param {RegExp} [tagPattern] — optional filter on the stored `tags` JSON.
  * @returns {Map<string,string>}
  */
-export function loadExistingContent(db, namespace, keyPrefix, keyPattern) {
+export function loadExistingContent(db, namespace, keyPrefix, keyPattern, tagPattern) {
   const stmt = keyPrefix
     ? db.prepare(
-        `SELECT key, content FROM memory_entries WHERE namespace = ? AND key LIKE ? AND status = 'active'`,
+        `SELECT key, content, tags FROM memory_entries WHERE namespace = ? AND key LIKE ? AND status = 'active'`,
       )
     : db.prepare(
-        `SELECT key, content FROM memory_entries WHERE namespace = ? AND status = 'active'`,
+        `SELECT key, content, tags FROM memory_entries WHERE namespace = ? AND status = 'active'`,
       );
   if (keyPrefix) {
     stmt.bind([namespace, `${keyPrefix}%`]);
@@ -121,6 +122,7 @@ export function loadExistingContent(db, namespace, keyPrefix, keyPattern) {
     const row = stmt.getAsObject();
     const key = String(row.key);
     if (keyPattern && !keyPattern.test(key)) continue;
+    if (tagPattern && !tagPattern.test(String(row.tags ?? ''))) continue;
     map.set(key, String(row.content ?? ''));
   }
   stmt.free();
@@ -151,12 +153,14 @@ export function loadExistingContent(db, namespace, keyPrefix, keyPattern) {
  *   on the next run, re-inserted with a NULL embedding and re-vectorised from
  *   scratch. Passing `/^chunk-skill-flo-\d+$/` confines the sweep to the chunk
  *   keys the caller actually owns.
+ * @param {RegExp} [opts.tagPattern] — only rows whose `tags` match may be swept.
+ *   REQUIRED for a namespace that people also save to, such as `patterns`.
  * @returns {{inserted:number, updated:number, unchanged:number, removed:number}}
  */
 export function applyIncrementalChunks(db, namespace, chunks, opts = {}) {
   const serialize = opts.serialize !== false;
   const keyPrefix = opts.keyPrefix;
-  const existing = loadExistingContent(db, namespace, keyPrefix, opts.keyPattern);
+  const existing = loadExistingContent(db, namespace, keyPrefix, opts.keyPattern, opts.tagPattern);
   const newKeys = new Set();
   let inserted = 0;
   let updated = 0;

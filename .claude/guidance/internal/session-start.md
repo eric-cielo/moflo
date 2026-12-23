@@ -119,7 +119,7 @@ Everything between the sync block and the end of stage 3 is best-effort work tha
 
 ### 4. Spawn background tasks
 
-- `node bin/hooks.mjs session-start` is spawned detached + unref'd. That script starts the daemon, the indexer, the pretrain pass, the HNSW build, and the neural-pattern training. None of it blocks the session.
+- `node bin/hooks.mjs session-start` is spawned detached + unref'd. That script starts the daemon, the indexer, the HNSW build, and the neural-pattern training. None of it blocks the session.
 - Migrations (`run-migrations.mjs`) consult `.moflo/migrations.json` and run any unmigrated steps synchronously, then announce completed migrations via `moflo:` mutation lines.
 
 ### 5. Exit

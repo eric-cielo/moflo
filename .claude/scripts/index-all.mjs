@@ -260,19 +260,6 @@ function buildStepPlan() {
   consider('patterns-index', 'patterns', 'index-patterns.mjs', 'flo-patterns', []);
   consider('reference-index', 'reference', 'index-reference.mjs', 'flo-reference', []);
 
-  // Pretrain extracts patterns from the repo via the CLI subcommand. No
-  // direct script — invoke through the local flo binary.
-  if (localCli) {
-    plan.push({
-      name: 'pretrain',
-      cmd: 'node',
-      args: [localCli, 'hooks', 'pretrain'],
-      timeoutMs: 120_000,
-    });
-  } else {
-    log('SKIP  pretrain (CLI not found)');
-  }
-
   // build-embeddings runs fastembed → thread-capped to keep CPU usable.
   consider('build-embeddings', null, 'build-embeddings.mjs', 'flo-embeddings', [], 300_000, ONNX_THREAD_CAP);
 

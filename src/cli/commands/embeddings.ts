@@ -1231,7 +1231,6 @@ const neuralCommand: Command = {
       output.printInfo('Run with --init to enable neural substrate');
     } else {
       output.writeln(output.dim('Configuration: .moflo/embeddings.json'));
-      output.writeln(output.dim('Next: Use "hooks pretrain" to train patterns'));
     }
 
     return { success: true, data: { config: neuralConfig, feature } };

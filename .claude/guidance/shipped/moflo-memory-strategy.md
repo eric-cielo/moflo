@@ -19,7 +19,7 @@ Source files (`.claude/guidance/*.md`, `docs/**/*.md`, code, tests) flow through
 | `.moflo/neural/patterns.json` | ReasoningBank learned patterns |
 | `bin/index-guidance.mjs` | Indexes guidance with RAG linking |
 | `bin/generate-code-map.mjs` | Structural code map (projects, dirs, types) |
-| `bin/index-patterns.mjs` | Per-file code patterns |
+| `bin/index-patterns.mjs` | Shared helpers, and files that change together |
 | `bin/index-tests.mjs` | Test structure |
 | `bin/index-all.mjs` | Runs the full chain sequentially |
 | `bin/build-embeddings.mjs` | Generates 384-dim vectors |
@@ -32,7 +32,7 @@ Source files (`.claude/guidance/*.md`, `docs/**/*.md`, code, tests) flow through
 |-----------|---------|------------|
 | `guidance` | Markdown guidance and docs | `index-guidance.mjs` |
 | `code-map` | Structural codebase index (projects, dirs, types, interfaces) | `generate-code-map.mjs` |
-| `patterns` | Per-file code patterns (services, routes, exports) | `index-patterns.mjs` |
+| `patterns` | Shared helpers, files that usually change together, and patterns you save | `index-patterns.mjs`, `mcp__moflo__memory_store` |
 | `tests` | Test structure and patterns | `index-tests.mjs` |
 | `learnings` | User-stored patterns from work sessions | `mcp__moflo__memory_store` |
 | `verify` | Per-run `/verify` verdict records, keyed `verify:<slug>:<UTC time>` | `/verify` skill Step 5 |

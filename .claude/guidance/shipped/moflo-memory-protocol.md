@@ -66,11 +66,11 @@ test-map:src/cli/commands/daemon                                       similarit
 
 **Wins over Glob + Read.** The `test-map:` reverse-index answers "what tests cover this production path" directly — no need to Glob for filename matches and Read each candidate to confirm coverage.
 
-### Example 3 — "Patterns for X" → `patterns`
+### Example 3 — "Do we already have X?" and "What else must I change?" → `patterns`
 
 ```
 mcp__moflo__memory_search {
-  query: "vitest mocking patterns for middleware",
+  query: "write a file atomically",
   namespace: "patterns"
 }
 ```
@@ -78,12 +78,13 @@ mcp__moflo__memory_search {
 Top hits:
 
 ```
-pattern-import-module-e9oqfm        similarity 0.87
-pattern-test-mocking-76mtme         similarity 0.81
-pattern-api-middleware-q9gk50       similarity 0.78
+pattern:helper:src/cli/shared/utils/atomic-file-write.ts#atomicWriteFileSync
 ```
 
-**Competitive with Grep + multiple Reads.** Returns conceptual hits without needing to know file paths or naming conventions.
+| Entry | Use it to |
+|-------|-----------|
+| `pattern:helper:*` | Reuse a function several files already share. MUST check for one before writing a new helper |
+| `pattern:together:*` | See which files usually change with the one you are editing, from git history |
 
 ### Example 4 — "How does feature work" → `guidance`
 

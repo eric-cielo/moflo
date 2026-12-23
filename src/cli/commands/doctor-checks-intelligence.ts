@@ -6,33 +6,7 @@
  * just checking "loaded".
  */
 
-import { existsSync } from 'fs';
-import { join } from 'path';
 import type { HealthCheck } from './doctor-types.js';
-
-// Memory-backed pattern fallback (populated by pretrain) when an in-process
-// neural component returns no data. Uses the pattern-search handler that
-// pretrain writes to.
-async function checkMemoryPatterns(_namespace: string): Promise<number> {
-  try {
-    const hooksMod = await import('../mcp-tools/hooks-tools.js');
-    if (hooksMod.hooksPatternSearch) {
-      const result = await hooksMod.hooksPatternSearch.handler({
-        query: 'pretrain',
-        topK: 1,
-        minConfidence: 0.1,
-      });
-      const matches = (result as Record<string, unknown>)?.results;
-      if (Array.isArray(matches)) return matches.length;
-    }
-  } catch {
-    // hooks module not available
-  }
-  // Secondary fallback: check the memory DB file exists
-  const dbPath = join(process.cwd(), '.claude', 'memory.db');
-  if (existsSync(dbPath)) return 1;
-  return 0;
-}
 
 export async function checkIntelligence(): Promise<HealthCheck> {
   try {
@@ -86,12 +60,7 @@ export async function checkIntelligence(): Promise<HealthCheck> {
       if (distilled || rb.getTrajectories().length > 0) {
         results.push('ReasoningBank');
       } else {
-        const memoryPatterns = await checkMemoryPatterns('patterns');
-        if (memoryPatterns > 0) {
-          results.push('ReasoningBank(memory)');
-        } else {
-          failures.push('ReasoningBank (distill returned no data)');
-        }
+        failures.push('ReasoningBank (distill returned no data)');
       }
     } catch (e) {
       failures.push(`ReasoningBank (${e instanceof Error ? e.message : 'error'})`);
@@ -114,12 +83,7 @@ export async function checkIntelligence(): Promise<HealthCheck> {
       if (matches.length > 0) {
         results.push('PatternLearner');
       } else {
-        const memoryPatterns = await checkMemoryPatterns('patterns');
-        if (memoryPatterns > 0) {
-          results.push('PatternLearner(memory)');
-        } else {
-          failures.push('PatternLearner (no matches)');
-        }
+        failures.push('PatternLearner (no matches)');
       }
     } catch (e) {
       failures.push(`PatternLearner (${e instanceof Error ? e.message : 'error'})`);

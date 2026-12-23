@@ -163,7 +163,7 @@ export async function checkSemanticQuality(): Promise<HealthCheck> {
     const { searchEntries } = await import('../memory/memory-initializer.js');
     const result = await searchEntries({
       query: 'test infrastructure health check',
-      namespace: 'patterns',
+      namespace: 'all',
       limit: 5,
       threshold: 0.1,
     });
@@ -172,7 +172,7 @@ export async function checkSemanticQuality(): Promise<HealthCheck> {
       return {
         name: 'Semantic Quality',
         status: 'warn',
-        message: 'No search results (empty database or no patterns namespace)',
+        message: 'No search results (empty database)',
       };
     }
 

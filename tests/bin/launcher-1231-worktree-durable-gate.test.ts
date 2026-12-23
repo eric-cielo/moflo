@@ -80,7 +80,7 @@ describe('session-start-launcher — automatic worktree durable gate (#1231)', (
 
     it('runs BEFORE the daemon/background spawn framing', () => {
       const durableBlockAt = src.indexOf('3e-1232');
-      const bgAt = src.indexOf('starting background tasks (daemon, indexer, pretrain');
+      const bgAt = src.indexOf('starting background tasks (daemon, indexer');
       expect(durableBlockAt).toBeGreaterThan(-1);
       expect(bgAt).toBeGreaterThan(-1);
       expect(durableBlockAt).toBeLessThan(bgAt);

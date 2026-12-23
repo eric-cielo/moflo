@@ -1,9 +1,7 @@
 /**
- * Tests for GitHub issues #74, #75, #76, #77, #79, #80
+ * Tests for GitHub issues #74, #77, #79, #80
  *
  * #74: CLI --version reads from generated version.ts, synced from root package.json
- * #75: session-start auto-pretrains when intelligence is cold
- * #76: Doctor intelligence check falls back to memory-backed patterns
  * #77: createSONALearningEngine handles no-args without crashing
  * #79: extractPatterns produces many granular patterns, not just 5 buckets
  * #80: Doctor ReasoningBank check uses distill() lifecycle
@@ -37,43 +35,6 @@ describe('#74 — CLI version sync', () => {
     const rootPkg = JSON.parse(readFileSync(rootPkgPath, 'utf-8'));
     const { VERSION } = await import('../src/cli/version.js');
     expect(VERSION).toBe(rootPkg.version);
-  });
-});
-
-describe('#75 — session-start auto-pretrain', () => {
-  it('session-start handler calls pretrain when restoredPatterns is 0', async () => {
-    const { hooksSessionStart } = await import(
-      '../src/cli/mcp-tools/hooks-tools.js'
-    );
-
-    // hooksSessionStart's auto-pretrain hard-codes `path: process.cwd()` and
-    // walks every .ts/.js/.py/.md file there, embedding each extracted pattern
-    // via fastembed (100-500 ms each). Running from the moflo repo root the
-    // handler takes 10-15 s — well past every reasonable test budget. Chdir
-    // to an empty tempdir so the file walk finds 0 files → 0 patterns → 0
-    // embeddings → handler completes in <1 s.
-    const { mkdtempSync, rmSync } = await import('node:fs');
-    const { tmpdir } = await import('node:os');
-    const { join } = await import('node:path');
-    const originalCwd = process.cwd();
-    const testCwd = mkdtempSync(join(tmpdir(), 'moflo-issue75-'));
-    process.chdir(testCwd);
-    try {
-      const result = await hooksSessionStart.handler({
-        sessionId: 'test-session',
-        restoreLatest: false,
-        startDaemon: false,
-      });
-
-      expect(result).toHaveProperty('pretrain');
-      expect(result.pretrain).toHaveProperty('ran');
-      if (result.sessionMemory.restoredPatterns === 0) {
-        expect(result.pretrain.ran).toBe(true);
-      }
-    } finally {
-      process.chdir(originalCwd);
-      try { rmSync(testCwd, { recursive: true, force: true }); } catch { /* ignore */ }
-    }
   });
 });
 

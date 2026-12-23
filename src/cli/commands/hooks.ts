@@ -375,7 +375,7 @@ const retiredSelectorCommands: Command[] = [
 // Pretrain subcommand
 const pretrainCommand: Command = {
   name: 'pretrain',
-  description: 'Bootstrap intelligence from repository (4-step pipeline + embeddings)',
+  description: 'Report the coding conventions found in a repository',
   options: [
     {
       name: 'path',
@@ -393,99 +393,32 @@ const pretrainCommand: Command = {
       choices: ['shallow', 'medium', 'deep']
     },
     {
-      name: 'skip-cache',
-      description: 'Skip cached analysis',
-      type: 'boolean',
-      default: false
-    },
-    {
-      name: 'with-embeddings',
-      description: 'Index documents for semantic search during pretraining',
-      type: 'boolean',
-      default: true
-    },
-    {
-      name: 'embedding-model',
-      description: 'ONNX embedding model',
-      type: 'string',
-      default: 'all-MiniLM-L6-v2',
-      choices: ['all-MiniLM-L6-v2', 'all-mpnet-base-v2']
-    },
-    {
       name: 'file-types',
-      description: 'File extensions to index (comma-separated)',
+      description: 'File extensions to read (comma-separated)',
       type: 'string',
       default: 'ts,js,py,md,json'
     }
   ],
   examples: [
-    { command: 'flo hooks pretrain', description: 'Pretrain with embeddings indexing' },
-    { command: 'flo hooks pretrain -p ../my-project --depth deep', description: 'Deep analysis of specific project' },
-    { command: 'flo hooks pretrain --no-with-embeddings', description: 'Skip embedding indexing' },
-    { command: 'flo hooks pretrain --file-types ts,tsx,js', description: 'Index only TypeScript/JS files' }
+    { command: 'flo hooks pretrain', description: 'Report on this repository' },
+    { command: 'flo hooks pretrain -p ../my-project --depth deep', description: 'Read more files of another project' },
+    { command: 'flo hooks pretrain --file-types ts,tsx,js', description: 'Read only TypeScript/JS files' }
   ],
   action: async (ctx: CommandContext): Promise<CommandResult> => {
     const repoPath = ctx.flags.path as string || '.';
     const depth = ctx.flags.depth as string || 'medium';
-    const withEmbeddings = ctx.flags.withEmbeddings !== false;
-    const embeddingModel = (ctx.flags.embeddingModel || 'all-MiniLM-L6-v2') as string;
     const fileTypes = (ctx.flags.fileTypes || 'ts,js,py,md,json') as string;
 
-    output.writeln();
-    output.writeln(output.bold('Pretraining Intelligence (4-Step Pipeline + Embeddings)'));
-    output.writeln();
-
-    const steps = [
-      { name: 'RETRIEVE', desc: 'Top-k memory injection with MMR diversity' },
-      { name: 'JUDGE', desc: 'LLM-as-judge trajectory evaluation' },
-      { name: 'DISTILL', desc: 'Extract strategy memories from trajectories' },
-      { name: 'CONSOLIDATE', desc: 'Dedup, detect contradictions, prune old patterns' }
-    ];
-
-    // Add embedding steps if enabled
-    if (withEmbeddings) {
-      steps.push(
-        { name: 'EMBED', desc: `Index documents with ${embeddingModel} (ONNX)` },
-        { name: 'HYPERBOLIC', desc: 'Project to Poincaré ball for hierarchy preservation' }
-      );
-    }
-
-    const spinner = output.createSpinner({ text: 'Starting pretraining...', spinner: 'dots' });
-
     try {
-      spinner.start();
-
-      // Display progress for each step
-      for (const step of steps) {
-        spinner.setText(`${step.name}: ${step.desc}`);
-        await new Promise(resolve => setTimeout(resolve, 800));
-      }
-
-      // Call MCP tool for pretraining
       const result = await callMCPTool<{
-        path: string;
-        depth: string;
-        stats: {
-          filesAnalyzed: number;
-          patternsExtracted: number;
-          strategiesLearned: number;
-          trajectoriesEvaluated: number;
-          contradictionsResolved: number;
-          documentsIndexed?: number;
-          embeddingsGenerated?: number;
-          hyperbolicProjections?: number;
-        };
+        stats: { filesAnalyzed: number; patternsExtracted: number };
+        patterns: Array<{ type: string; summary: string }>;
         duration: number;
       }>('hooks_pretrain', {
         path: repoPath,
         depth,
-        skipCache: ctx.flags.skipCache || false,
-        withEmbeddings,
-        embeddingModel,
         fileTypes: fileTypes.split(',').map((t: string) => t.trim()),
       });
-
-      spinner.succeed('Pretraining completed');
 
       if (ctx.flags.format === 'json') {
         output.printJson(result);
@@ -493,45 +426,12 @@ const pretrainCommand: Command = {
       }
 
       output.writeln();
-
-      // Base stats
-      const tableData: Array<{ metric: string; value: string | number }> = [
-        { metric: 'Files Analyzed', value: result.stats.filesAnalyzed },
-        { metric: 'Patterns Extracted', value: result.stats.patternsExtracted },
-        { metric: 'Strategies Learned', value: result.stats.strategiesLearned },
-        { metric: 'Trajectories Evaluated', value: result.stats.trajectoriesEvaluated },
-        { metric: 'Contradictions Resolved', value: result.stats.contradictionsResolved },
-      ];
-
-      // Add embedding stats if available
-      if (withEmbeddings && result.stats.documentsIndexed !== undefined) {
-        tableData.push(
-          { metric: 'Documents Indexed', value: result.stats.documentsIndexed },
-          { metric: 'Embeddings Generated', value: result.stats.embeddingsGenerated || 0 },
-          { metric: 'Hyperbolic Projections', value: result.stats.hyperbolicProjections || 0 }
-        );
-      }
-
-      tableData.push({ metric: 'Duration', value: `${(result.duration / 1000).toFixed(1)}s` });
-
-      output.printTable({
-        columns: [
-          { key: 'metric', header: 'Metric', width: 30 },
-          { key: 'value', header: 'Value', width: 15, align: 'right' }
-        ],
-        data: tableData
-      });
-
-      output.writeln();
-      output.printSuccess('Repository intelligence bootstrapped successfully');
-      if (withEmbeddings) {
-        output.writeln(output.dim('  Semantic search enabled: Use "embeddings search -q <query>" to search'));
-      }
-      output.writeln(output.dim('  Next step: Run "flo hooks build-agents" to generate optimized configs'));
+      output.writeln(output.bold(`Conventions in ${result.stats.filesAnalyzed} files`));
+      output.printList(result.patterns.map((p) => p.summary));
+      output.writeln(output.dim('  To index shared helpers and files that change together, run "flo-patterns"'));
 
       return { success: true, data: result };
     } catch (error) {
-      spinner.fail('Pretraining failed');
       if (error instanceof MCPClientError) {
         output.printError(`Pretraining error: ${error.message}`);
       } else {
@@ -3541,7 +3441,7 @@ export const hooksCommand: Command = {
   options: [],
   examples: [
     { command: 'flo hooks pre-edit -f src/utils.ts', description: 'Get context before editing' },
-    { command: 'flo hooks pretrain', description: 'Bootstrap intelligence from repository' },
+    { command: 'flo hooks pretrain', description: 'Report coding conventions in a repository' },
     { command: 'flo hooks metrics --v3-dashboard', description: 'View V3 performance metrics' }
   ],
   action: async (ctx: CommandContext): Promise<CommandResult> => {
@@ -3562,7 +3462,7 @@ export const hooksCommand: Command = {
       `${output.highlight('post-task')}       - Record task completion for learning`,
       `${output.highlight('session-end')}     - End current session and persist state`,
       `${output.highlight('session-restore')} - Restore a previous session`,
-      `${output.highlight('pretrain')}        - Bootstrap intelligence from repository`,
+      `${output.highlight('pretrain')}        - Report coding conventions in a repository`,
       `${output.highlight('build-agents')}    - Generate optimized agent configs`,
       `${output.highlight('metrics')}         - View learning metrics dashboard`,
       `${output.highlight('transfer')}        - Transfer patterns from another project`,

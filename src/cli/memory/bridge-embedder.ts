@@ -407,7 +407,7 @@ export const BRIDGE_EMBED_CHUNK_SIZE = 256;
 /**
  * Embed a batch of texts using the active bridge embedder. Internally chunks
  * to {@link BRIDGE_EMBED_CHUNK_SIZE} so callers don't have to think about
- * batch limits — pretrain (~50 texts) does one chunk; a hypothetical 10k
+ * batch limits — ~50 texts is one chunk; a hypothetical 10k
  * caller does 40 chunks with bounded peak memory.
  *
  * Uses `embedBatch()` when the embedder implements it (one model call per
