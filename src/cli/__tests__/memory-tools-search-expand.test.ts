@@ -85,7 +85,7 @@ describe('memory_search — expand + steer (#1262 lever #3)', () => {
       searchTime: 1,
     });
     const tool = await getSearchTool();
-    const res = await tool.handler({ query: 'q' }) as Envelope;
+    const res = await tool.handler({ query: 'q', namespace: 'learnings' }) as Envelope;
     expect(res.nextStep).toBeUndefined();
   });
 });

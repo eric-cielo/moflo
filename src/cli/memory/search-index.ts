@@ -154,6 +154,20 @@ class NamespaceIndex {
   }
 }
 
+// #1262 lever #1 (dedup-by-source): collapse multiple representations of the
+// SAME underlying source to one result slot. Dogfooding showed a dense query's
+// top-8 is routinely ~40% duplicates — e.g. one file indexed in code-map as
+// `file:<path>` AND in patterns as `pattern:file:<path>` (before a reindex clears those), or a test surfaced as
+// both `file:<path>` and `test-file:<path>`. Path-bearing keys reduce to their
+// path; symbol/chunk/learning keys keep their own identity (a `pattern:class:X`
+// symbol view is NOT the same source as the file, so it survives separately).
+// Operates purely on logical DB keys (always forward-slash), so platform-agnostic.
+export function sourceIdOf(key: string): string {
+  const pathMatch = key.match(/^(?:pattern:)?(?:file|test-file|dir):(.+)$/);
+  if (pathMatch) return `src:${pathMatch[1]}`;
+  return key.startsWith('pattern:') ? key.slice('pattern:'.length) : key;
+}
+
 export function preview(content: string, max = PREVIEW_CHARS): string {
   return content.length > max ? `${content.slice(0, max)}...` : content;
 }

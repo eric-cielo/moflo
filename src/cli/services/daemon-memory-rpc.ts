@@ -76,6 +76,7 @@ interface SearchOp {
   query: string;
   namespace?: string;
   limit?: number;
+  shown?: number;
   threshold?: number;
 }
 
@@ -230,6 +231,9 @@ function validateSearchPayload(body: unknown): { ok: true; op: SearchOp } | { ok
   if (b.limit !== undefined && (typeof b.limit !== 'number' || !Number.isInteger(b.limit) || b.limit <= 0 || b.limit > 1000)) {
     return { ok: false, error: 'limit must be a positive integer ≤1000' };
   }
+  if (b.shown !== undefined && (typeof b.shown !== 'number' || !Number.isInteger(b.shown) || b.shown < 0)) {
+    return { ok: false, error: 'shown must be a non-negative integer' };
+  }
   if (b.threshold !== undefined && (typeof b.threshold !== 'number' || b.threshold < 0 || b.threshold > 1)) {
     return { ok: false, error: 'threshold must be a number in [0, 1]' };
   }
@@ -239,6 +243,7 @@ function validateSearchPayload(body: unknown): { ok: true; op: SearchOp } | { ok
       query: b.query,
       namespace: b.namespace as string | undefined,
       limit: b.limit as number | undefined,
+      shown: b.shown as number | undefined,
       threshold: b.threshold as number | undefined,
     },
   };
@@ -561,6 +566,7 @@ export async function handleMemorySearch(
       query: v.op.query,
       namespace: v.op.namespace,
       limit: v.op.limit,
+      shown: v.op.shown,
       threshold: v.op.threshold,
     });
     if (!result.success) {

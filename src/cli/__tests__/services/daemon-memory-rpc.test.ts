@@ -577,6 +577,7 @@ describe('daemon-memory-rpc', () => {
       query: 'hello world',
       namespace: 'ns',
       limit: 5,
+      shown: 2,
       threshold: 0.5,
     });
     expect(res.status).toBe(200);
@@ -587,7 +588,7 @@ describe('daemon-memory-rpc', () => {
     expect(data.searchTime).toBe(12);
     expect(data.rowsRead).toBe(0);
     expect(mockSearchEntries).toHaveBeenCalledWith({
-      query: 'hello world', namespace: 'ns', limit: 5, threshold: 0.5,
+      query: 'hello world', namespace: 'ns', limit: 5, shown: 2, threshold: 0.5,
     });
   });
 
@@ -608,6 +609,12 @@ describe('daemon-memory-rpc', () => {
   it('POST /api/memory/search rejects out-of-range threshold with 400', async () => {
     dashboard = await startDash({ memory: makeMockMemory() });
     const res = await postJson(testPort, '/api/memory/search', { query: 'q', threshold: 1.5 });
+    expect(res.status).toBe(400);
+  });
+
+  it('POST /api/memory/search rejects a bad shown count with 400', async () => {
+    dashboard = await startDash({ memory: makeMockMemory() });
+    const res = await postJson(testPort, '/api/memory/search', { query: 'q', shown: -1 });
     expect(res.status).toBe(400);
   });
 

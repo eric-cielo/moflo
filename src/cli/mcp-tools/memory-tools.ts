@@ -13,7 +13,7 @@ import { join, resolve } from 'path';
 import type { MCPTool } from './types.js';
 import { GateService } from '../services/spell-gate.js';
 import { BACKEND_LABEL } from '../memory/database-provider.js';
-import { preview } from '../memory/search-index.js';
+import { preview, sourceIdOf } from '../memory/search-index.js';
 
 // Legacy JSON store interface (for migration)
 interface LegacyMemoryEntry {
@@ -78,6 +78,11 @@ const MAX_QUERY_LENGTH = 4096;
 
 const FULL_PREVIEW_HITS = 3;
 const SHORT_PREVIEW_CHARS = 160;
+/**
+ * Lessons added to a search that names no namespace. Longer guidance and code
+ * entries outrank them there, so a lesson that would prevent a mistake goes unseen.
+ */
+const EXTRA_LESSONS = 4;
 
 /**
  * RAG navigation surface for chunked guidance entries (#1053).
@@ -230,20 +235,6 @@ function navigationFrom(
     chunkTitle: meta.chunkTitle as string | undefined,
     headerLevel: meta.headerLevel as number | undefined,
   };
-}
-
-// #1262 lever #1 (dedup-by-source): collapse multiple representations of the
-// SAME underlying source to one result slot. Dogfooding showed a dense query's
-// top-8 is routinely ~40% duplicates — e.g. one file indexed in code-map as
-// `file:<path>` AND in patterns as `pattern:file:<path>` (before a reindex clears those), or a test surfaced as
-// both `file:<path>` and `test-file:<path>`. Path-bearing keys reduce to their
-// path; symbol/chunk/learning keys keep their own identity (a `pattern:class:X`
-// symbol view is NOT the same source as the file, so it survives separately).
-// Operates purely on logical DB keys (always forward-slash), so platform-agnostic.
-function sourceIdOf(key: string): string {
-  const pathMatch = key.match(/^(?:pattern:)?(?:file|test-file|dir):(.+)$/);
-  if (pathMatch) return `src:${pathMatch[1]}`;
-  return key.startsWith('pattern:') ? key.slice('pattern:'.length) : key;
 }
 
 function shapeRetrievedEntry(entry: MemoryEntryWithMeta): RetrievedEntry {
@@ -515,9 +506,9 @@ export const memoryTools: MCPTool[] = [
       type: 'object',
       properties: {
         query: { type: 'string', description: 'Search query (semantic similarity)' },
-        namespace: { type: 'string', description: 'Namespace to search (default: all namespaces)' },
-        namespaces: { type: 'array', items: { type: 'string' }, description: 'Several namespaces to search at once, instead of `namespace`. Each gets its own share of the results, so a large one cannot crowd out the others.' },
-        limit: { type: 'number', description: 'Maximum results (default: 8), or per namespace with `namespaces` (default: 5). Multiple representations of the same source (a file indexed in both code-map and patterns, a test surfaced as both file and test-file) are collapsed to one before this cap, so every slot is a distinct source.' },
+        namespace: { type: 'string', description: 'Namespace to search (default: all namespaces, plus up to 4 more `learnings` entries, so lessons are not crowded out)' },
+        namespaces: { type: 'array', items: { type: 'string' }, description: 'Several namespaces to search at once, instead of `namespace`. Include `learnings` to see past lessons. Each gets its own share of the results, so a large one cannot crowd out the others.' },
+        limit: { type: 'number', description: 'Maximum results (default: 8), not counting the added lessons, or per namespace with `namespaces` (default: 5). Multiple representations of the same source (a file indexed in both code-map and patterns, a test surfaced as both file and test-file) are collapsed to one before this cap, so every slot is a distinct source.' },
         threshold: { type: 'number', description: 'Minimum similarity threshold 0-1 (default: 0.5)' },
         expand: {
           type: 'string',
@@ -539,7 +530,8 @@ export const memoryTools: MCPTool[] = [
       // #1053 S6: injected-token bar. Each returned hit is injected verbatim,
       // so keep the cap tight — but #1262 dedup (below) makes every one of these
       // slots a DISTINCT source rather than 8 slots holding ~5 uniques + dupes.
-      const limit = (input.limit as number) || (namespaces.length > 1 ? 5 : 8);
+      // Rounded, because the daemon rejects a fractional limit.
+      const limit = Math.ceil((input.limit as number) || (namespaces.length > 1 ? 5 : 8));
       // Falsiness check would coerce a caller-supplied 0 to default and silently
       // filter low-similarity matches; use a typeof guard so explicit zero
       // means "no threshold" (#837).
@@ -556,9 +548,9 @@ export const memoryTools: MCPTool[] = [
 
       try {
         const searches = await Promise.all(
-          namespaces.map(namespace => searchEntries({ query, namespace, limit: overscan, threshold })),
+          namespaces.map(namespace => searchEntries({ query, namespace, limit: overscan, shown: limit, threshold })),
         );
-        const failed = searches.find(r => !r.success);
+        let failed = searches.find(r => !r.success);
         if (failed && searches.every(r => !r.success)) throw new Error(failed.error ?? 'Search failed');
 
         const toHit = (r: (typeof searches)[number]['results'][number]): SearchHit => {
@@ -591,10 +583,10 @@ export const memoryTools: MCPTool[] = [
         // instead of `limit` slots that were often ~40% near-duplicates.
         const results: SearchHit[] = [];
         const slotOf = new Map<string, number>();
-        for (const search of searches) {
+        const collect = (found: (typeof searches)[number]['results'], max: number) => {
           let taken = 0;
-          for (const raw of search.results) {
-            if (taken >= limit) break;
+          for (const raw of found) {
+            if (taken >= max) break;
             const hit = toHit(raw);
             const id = sourceIdOf(raw.key);
             const slot = slotOf.get(id);
@@ -606,6 +598,19 @@ export const memoryTools: MCPTool[] = [
               results[slot] = hit;
             }
           }
+        };
+        for (const search of searches) collect(search.results, limit);
+
+        // Half the limit at most, so a caller that asks for one result gets one.
+        const extraLessons = namespaces[0] === 'all' && namespaces.length === 1 ? Math.min(EXTRA_LESSONS, Math.floor(limit / 2)) : 0;
+        if (extraLessons > 0) {
+          const known = results.filter(r => r.namespace === 'learnings').length;
+          // A lesson both searches found is counted twice; the audit only asks whether it was ever used.
+          const lessons = await searchEntries({
+            query, namespace: 'learnings', limit: known + overscan, shown: known + extraLessons, threshold,
+          });
+          if (lessons.success) collect(lessons.results, extraLessons);
+          else failed ??= lessons;
         }
 
         results.sort((a, b) => b.similarity - a.similarity);

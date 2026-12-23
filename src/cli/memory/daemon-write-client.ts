@@ -459,6 +459,7 @@ export async function tryDaemonSearch(opts: {
   query: string;
   namespace?: string;
   limit?: number;
+  shown?: number;
   threshold?: number;
 }): Promise<DaemonReadResult<{ results: DaemonSearchHit[]; searchTime?: number; rowsRead?: number }>> {
   if (!(await isDaemonAvailable())) return { routed: false };
@@ -468,6 +469,7 @@ export async function tryDaemonSearch(opts: {
       query: opts.query,
       namespace: opts.namespace,
       limit: opts.limit,
+      shown: opts.shown,
       threshold: opts.threshold,
     },
     (data) => ({

@@ -51,6 +51,14 @@ describe('memory_search — cosmetic trims (#1053 S6)', () => {
     expect(searchSpy.mock.calls[0]?.[0]?.limit).toBe(24);
   });
 
+  it('sends whole numbers for a fractional limit, since the daemon rejects others', async () => {
+    const tool = await getSearchTool();
+    await tool.handler({ query: 'q', limit: 2.5 });
+    await tool.handler({ query: 'q', limit: 20.5 });
+    const sent = searchSpy.mock.calls.flatMap(([call]) => [call.limit, call.shown]);
+    expect(sent.filter((n) => !Number.isInteger(n))).toEqual([]);
+  });
+
   it('rounds similarity to 2 decimal places', async () => {
     const tool = await getSearchTool();
     const result = await tool.handler({ query: 'q' }) as { results: Array<{ similarity: number }> };

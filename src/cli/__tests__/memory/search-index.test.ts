@@ -287,6 +287,72 @@ describe('memory_search tool', () => {
     expect(reply.results.map((r) => r.key)).toEqual(['strong', 'weak']);
   });
 
+  describe('without a namespace, lessons are not crowded out', () => {
+    const docs = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`g${i}`, `deploy release ${i}`]));
+    const weaker = (i: number) => `deploy with one of many other words that make this lesson a weaker match ${i}`;
+    const lessonsIn = (reply: Reply) => reply.results.filter((r) => r.namespace === 'learnings').length;
+    const lessons = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`lesson${i}`, weaker(i)]));
+    const ask = async (extra: Record<string, unknown> = {}) => await tool.handler({ query: 'deploy release', threshold: 0, ...extra }) as Reply;
+
+    it('adds up to 4 lessons to the 8 results, best first', async () => {
+      await store('guidance', docs(12));
+      await store('learnings', lessons(6));
+      const reply = await ask();
+      expect([reply.results.length, lessonsIn(reply)]).toEqual([12, 4]);
+      expect(reply.results.slice(0, 8).every((r) => r.namespace === 'guidance')).toBe(true);
+      expect(lessonsIn(await ask({ namespace: 'all' }))).toBe(4);
+    });
+
+    it('lists a lesson once when it already ranked among the results', async () => {
+      await store('guidance', docs(2));
+      await store('learnings', { top: 'deploy release', ...lessons(1) });
+      expect((await ask()).results.map((r) => r.key).sort()).toEqual(['g0', 'g1', 'lesson0', 'top']);
+    });
+
+    it('adds no lesson that does not match', async () => {
+      await store('guidance', docs(9));
+      await store('learnings', { bread: 'how the bakery makes bread' });
+      expect(lessonsIn(await ask({ threshold: undefined }))).toBe(0);
+    });
+
+    it('keeps a small limit small', async () => {
+      await store('guidance', docs(12));
+      await store('learnings', lessons(6));
+      expect((await ask({ limit: 1 })).results).toHaveLength(1);
+      expect((await ask({ limit: 4 })).results).toHaveLength(6);
+    });
+
+    it('adds nothing when the caller names what to search', async () => {
+      await store('guidance', docs(12));
+      await store('learnings', lessons(6));
+      expect(lessonsIn(await ask({ namespace: 'guidance' }))).toBe(0);
+      expect(lessonsIn(await ask({ namespaces: ['guidance', 'code-map'] }))).toBe(0);
+    });
+
+    it('counts only the lessons it showed as used', async () => {
+      await store('guidance', docs(12));
+      await store('learnings', lessons(10));
+      const shown = (await ask()).results.filter((r) => r.namespace === 'learnings').map((r) => r.key).sort();
+      const db = new DatabaseSync(dbPath, { readOnly: true });
+      try {
+        const used = db.prepare(`SELECT key FROM memory_entries WHERE namespace = 'learnings' AND access_count > 0 ORDER BY key`).all();
+        expect(used.map((r) => r.key)).toEqual(shown);
+      } finally { db.close(); }
+    });
+  });
+
+  it('counts a lesson as used when merged copies of a file moved it up', async () => {
+    await store('code-map', { 'file:src/a.ts': 'deploy release' });
+    await store('patterns', { 'pattern:file:src/a.ts': 'deploy release' });
+    await store('learnings', { lesson: 'deploy with many other words that make this a weaker match' });
+    const reply = await tool.handler({ query: 'deploy release', namespaces: ['all', 'tests'], threshold: 0, limit: 2 }) as Reply;
+    expect(reply.results.map((r) => r.key)).toEqual(['file:src/a.ts', 'lesson']);
+    const db = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      expect(Number(db.prepare(`SELECT access_count n FROM memory_entries WHERE key = 'lesson'`).get()!.n)).toBeGreaterThan(0);
+    } finally { db.close(); }
+  });
+
   it('returns enough text to act on for the best three, and a glimpse of the rest', async () => {
     await store('learnings', Object.fromEntries(Array.from({ length: 5 }, (_, i) => [`l${i}`, `deploy ${'x'.repeat(2000)} ${i}`])));
     const reply = await tool.handler({ query: 'deploy', namespace: 'learnings', threshold: 0 }) as Reply;

@@ -20,7 +20,8 @@ const dupResults = [
   { id: '5', key: 'test-file:src/a.ts', namespace: 'tests', content: 'a-test', score: 0.70, metadata: undefined },
 ];
 
-const searchSpy = vi.fn(async () => ({ success: true, results: dupResults, searchTime: 1 }));
+const searchSpy = vi.fn(async ({ namespace }: { namespace?: string }) => (
+  { success: true, results: namespace === 'learnings' ? [] : dupResults, searchTime: 1 }));
 
 vi.mock('../memory/memory-initializer.js', () => ({
   storeEntry: vi.fn(),

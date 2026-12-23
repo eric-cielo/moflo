@@ -31,6 +31,8 @@ export async function searchEntries(options: {
   query: string;
   namespace?: string;
   limit?: number;
+  /** How many different sources the caller will show. Only those count as used. Default: all. */
+  shown?: number;
   threshold?: number;
   dbPath?: string;
 }): Promise<{
@@ -64,6 +66,7 @@ export async function searchEntries(options: {
         query: options.query,
         namespace: options.namespace,
         limit: options.limit,
+        shown: options.shown,
         threshold: options.threshold,
       });
       if (routed.routed && routed.data) {
