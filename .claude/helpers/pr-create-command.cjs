@@ -1,7 +1,8 @@
 'use strict';
 
 /**
- * Does this Bash command actually invoke `gh pr create`?
+ * Does this Bash command actually invoke `gh pr create`? And, for #1541, where
+ * does it run and which branch does it name? See `prCreateTargets`.
  *
  * Issue #1410. The gates in `gate.cjs` (`check-before-pr`, `check-before-done`)
  * used to answer this with a single regex applied to raw command text:
@@ -49,8 +50,11 @@
  *
  * Mirrored verbatim into `.claude/helpers/pr-create-command.cjs` — the dogfood
  * parity guard enforces byte-identity. Dependency-free CommonJS, `node:`
- * builtins only (it uses none), so it loads from either location.
+ * builtins only, so it loads from either location.
  */
+
+var os = require('os');
+var path = require('path');
 
 /**
  * Chars that can immediately precede a command word. `<` and `>` are absent on
@@ -413,6 +417,17 @@ function startsCommand(s, idx) {
   }
 }
 
+/** Offsets of the first `max` invocations in sanitised text `s`. */
+function findInvocations(s, max) {
+  var found = [];
+  var m;
+  PR_CREATE_RE.lastIndex = 0;
+  while (found.length < max && (m = PR_CREATE_RE.exec(s)) !== null) {
+    if (startsCommand(s, m.index)) found.push(m.index);
+  }
+  return found;
+}
+
 /**
  * True when `cmd` invokes `gh pr create` as a command — not when it merely
  * contains those words inside a string, comment, or heredoc body.
@@ -428,13 +443,251 @@ function isPrCreateCommand(cmd) {
   // `indexOf` alone lets through.
   if (typeof cmd !== 'string' || cmd.indexOf('gh') === -1) return false;
   if (!GH_TOKEN_RE.test(cmd)) return false;
-  var s = sanitizeShellData(cmd);
-  PR_CREATE_RE.lastIndex = 0;
-  var m;
-  while ((m = PR_CREATE_RE.exec(s)) !== null) {
-    if (startsCommand(s, m.index)) return true;
-  }
-  return false;
+  return findInvocations(sanitizeShellData(cmd), 1).length > 0;
 }
 
-module.exports = { isPrCreateCommand: isPrCreateCommand, sanitizeShellData: sanitizeShellData };
+/**
+ * Past these the caller is told nothing, and gates the PR. Each invocation costs
+ * git calls, and a hook that runs out of time lets the PR through.
+ */
+var MAX_INVOCATIONS = 5;
+var MAX_CDS = 50;
+var MAX_MAYBE = 50;
+
+/** Words that may come before `cd` and still leave it running in this shell. */
+var CD_PREFIX_WORDS = ['!', 'if', 'elif', 'while', 'until', 'then', 'else', 'do', 'time', 'command', 'builtin'];
+
+/** Git Bash writes `C:\x` as `/c/x`, which Node on Windows reads as `\c\x`. */
+function toNativePath(p) {
+  return process.platform === 'win32' ? p.replace(/^\/([a-z])(?=\/|$)/i, '$1:/') : p;
+}
+
+/** Is the character at `i` a separator, and not the `&` of `2>&1` or `&>file`? */
+function isSeparatorAt(s, i) {
+  var ch = s.charAt(i);
+  if (SEPARATOR_CHARS.indexOf(ch) === -1) return false;
+  return ch !== '&' || (!/[<>]/.test(s.charAt(i - 1)) && s.charAt(i + 1) !== '>');
+}
+
+/**
+ * The words of `raw`, up to a redirect or comment, with quotes and escapes
+ * resolved. A word only the shell can work out (`$DIR`, a glob, `~user`) is null.
+ */
+function readWords(raw) {
+  var words = [];
+  var word = '';
+  var started = false;
+  var readable = true;
+  function end() {
+    if (started) words.push(readable ? word : null);
+    word = '';
+    started = false;
+    readable = true;
+  }
+  for (var i = 0; i < raw.length; i++) {
+    var ch = raw.charAt(i);
+    if (ch === '\\' && /[\r\n]/.test(raw.charAt(i + 1))) {
+      i += raw.charAt(i + 1) === '\r' && raw.charAt(i + 2) === '\n' ? 2 : 1;
+    } else if (isBlank(ch) || ch === '\n') {
+      end();
+    } else if (ch === '<' || ch === '>' || ch === '&') { // `&` only as in `&>file`
+      if (/^\d+$/.test(word)) started = false; // the `2` of `2>file`
+      break;
+    } else if (ch === '#' && !started) {
+      break;
+    } else if (ch === "'") {
+      var close = raw.indexOf("'", i + 1);
+      started = true;
+      if (close === -1) { readable = false; break; }
+      word += raw.slice(i + 1, close);
+      i = close;
+    } else if (ch === '"') {
+      started = true;
+      for (i++; i < raw.length && raw.charAt(i) !== '"'; i++) {
+        var q = raw.charAt(i);
+        if (q === '$' || q === '`') readable = false;
+        // Inside "…" a backslash escapes only these; `"C:\x"` keeps its own.
+        if (q === '\\' && /[$`"\\]/.test(raw.charAt(i + 1))) q = raw.charAt(++i);
+        word += q;
+      }
+      if (i >= raw.length) readable = false;
+    } else if (ch === '~' && !started) {
+      started = true;
+      if (/^~(?:[\/\s]|$)/.test(raw.slice(i, i + 2))) word = os.homedir();
+      else readable = false;
+    } else {
+      started = true;
+      if (/[$`*?\[]/.test(ch)) readable = false;
+      word += ch === '\\' ? raw.charAt(++i) : ch;
+    }
+  }
+  end();
+  return words;
+}
+
+/** The directory `cd <words>` leads to from `dir`, or null when that cannot be read. */
+function changeDir(dir, name, words) {
+  var operands = words.filter(function (w) { return w === null || !/^-[A-Za-z@-]+$/.test(w); });
+  if (name === 'pushd' && operands.length < words.length) return null; // `-n` stays put
+  if (operands.length === 0 && name === 'cd') return os.homedir();
+  if (operands.length !== 1 || operands[0] === null || /^[-+]\d*$/.test(operands[0])) return null;
+  var to = toNativePath(operands[0]);
+  if (path.isAbsolute(to)) return path.resolve(to);
+  return dir === null ? null : path.resolve(dir, to);
+}
+
+/** `--head "$(…)"` spelling out the branch that is used without `--head` anyway. */
+var CURRENT_BRANCH_RE = /^\s*"?\$\(\s*git (?:branch --show-current|rev-parse --abbrev-ref HEAD|symbolic-ref --short HEAD)\s*\)"?(?=\s|$)/;
+
+/**
+ * The branch `--head` names for the invocation at `idx`. Null without one, and
+ * undefined when only the shell can tell.
+ */
+function headOf(cmd, s, idx) {
+  // `--body "$(cat …)"` leaves its substitution in `s`. Skip over it, so a flag
+  // after it is found and one inside it is not.
+  var depth = 0;
+  var inTick = false;
+  var flags = '';
+  for (var i = idx; i < s.length; i++) {
+    var ch = s.charAt(i);
+    if (ch === '`') inTick = !inTick;
+    else if (ch === '(') depth++;
+    else if (ch === ')') { if (depth === 0) break; depth--; }
+    else if (!inTick && depth === 0) {
+      // Among arguments a brace is plain text, as in `--title {x}`.
+      if (isSeparatorAt(s, i) && ch !== '{' && ch !== '}') break;
+      flags += ch;
+      continue;
+    }
+    flags += ' ';
+  }
+  // `-fH x` groups gh's value-less short flags with `-H`. The last flag wins.
+  var re = /[ \t](?:--head(?=[=\s]|$)|-[defw]*H)=?/g;
+  var from = -1;
+  var m;
+  while ((m = re.exec(flags)) !== null) from = idx + m.index + m[0].length;
+  if (from === -1) return null;
+  var value = cmd.slice(from, idx + flags.length);
+  return CURRENT_BRANCH_RE.test(value) ? null : readWords(value)[0] || undefined;
+}
+
+/** PowerShell's spelling of what `prCreateTargets` reads, in Bash's. */
+function fromPowerShell(cmd) {
+  return cmd
+    .replace(/@(['"])\r?\n[\s\S]*?\n\1@/g, "''") // here-string
+    .replace(/`\r?\n/g, ' ')
+    .replace(/`/g, ' ')
+    .replace(/\\/g, '/')
+    .replace(/(^|[\n;&|({])([ \t]*)(?:Set-Location|Push-Location|chdir|sl)(?=\s)/gi, '$1$2cd')
+    .replace(/(^|[\n;&|({])([ \t]*)Pop-Location\b/gi, '$1$2popd');
+}
+
+/**
+ * Where each `gh pr create` in `cmd` runs, and the branch it names.
+ *
+ * Follows `cd` the way the shell does: one inside `( … )` ends with it, and one
+ * in a pipeline or the background never reaches the commands after it. One that
+ * may not have run (`[ -d x ] && cd x; …`, an `if` branch) leaves `dir` null.
+ * `git -C <dir>` is ignored on purpose, since it does not move `gh`.
+ *
+ * @param {string} cmd raw command text
+ * @param {string} cwd directory the command starts in
+ * @param {boolean} [powerShell] `cmd` is PowerShell, not Bash
+ * @returns {Array<{dir: string|null, maybe: string[], head: string|null|undefined}>|null}
+ *   `dir` is null when only the shell can tell, and `maybe` then lists the
+ *   directories it may be, whether or not they exist. The whole result is null when there is too much to
+ *   follow. `head` is null when absent and undefined when, like
+ *   `"$BRANCH"`, only the shell can tell.
+ */
+function prCreateTargets(cmd, cwd, powerShell) {
+  if (powerShell) cmd = fromPowerShell(cmd);
+  var s = sanitizeShellData(cmd);
+  var hits = findInvocations(s, MAX_INVOCATIONS + 1);
+  if (hits.length > MAX_INVOCATIONS) return null;
+
+  function scope(dir) {
+    return {
+      dir: dir,
+      listDir: dir, // where the current `a && b` list began; `&` returns there
+      tentative: false, // the last `cd` ran only if what came before it succeeded
+      blocks: 0, // open `if`, loops and `{`
+      cdInBlock: false,
+    };
+  }
+  function leaveBranch() {
+    if (now.cdInBlock) now.dir = null;
+    now.cdInBlock = false;
+  }
+
+  var targets = [];
+  var now = scope(path.resolve(toNativePath(cwd)));
+  var seen = new Set([now.dir]);
+  var cds = 0;
+  var outer = [];
+  var inTick = false;
+  var prevSep = '';
+  var i = 0;
+  while (i < s.length && hits.length > 0) {
+    var end = i;
+    while (end < s.length && !isSeparatorAt(s, end)) end++;
+    var sep = s.charAt(end);
+    if ((sep === '&' || sep === '|') && s.charAt(end + 1) === sep) sep += sep;
+    var text = s.slice(i, end);
+
+    var wordRe = /\S+/g;
+    var word;
+    while ((word = wordRe.exec(text)) !== null) {
+      if (/^(?:if|while|until|for|case|select)$/.test(word[0])) now.blocks++;
+      else if (/^(?:else|elif|fi|done|esac)$/.test(word[0])) {
+        leaveBranch();
+        if (!/^el/.test(word[0])) now.blocks--;
+      }
+      if (CD_PREFIX_WORDS.indexOf(word[0]) === -1 && !ASSIGNMENT_RE.test(word[0])) break;
+    }
+
+    while (hits.length > 0 && hits[0] < end) {
+      if (now.dir === null && seen.size > MAX_MAYBE) return null;
+      targets.push({ dir: now.dir, maybe: now.dir === null ? Array.from(seen) : [], head: headOf(cmd, s, hits.shift()) });
+    }
+
+    if (word && /^(?:cd|pushd|popd)$/.test(word[0]) && prevSep !== '|' && sep !== '|') {
+      if (++cds > MAX_CDS) return null;
+      // An operand cut off by `{`, `(` or a backtick is one only the shell can expand.
+      var unreadable = word[0] === 'popd' || /[{(`]/.test(sep);
+      var words = unreadable ? [null] : readWords(cmd.slice(i + wordRe.lastIndex, end));
+      now.dir = changeDir(now.dir, word[0], words);
+      // From every place it may start, since an earlier `cd` may not have run.
+      Array.from(seen).slice(0, MAX_MAYBE).forEach(function (from) {
+        var to = changeDir(from, word[0], words);
+        if (to !== null) seen.add(to);
+      });
+      if (prevSep === '||') now.dir = null;
+      if (prevSep === '&&') now.tentative = true;
+      if (now.blocks > 0) now.cdInBlock = true;
+    }
+
+    // A line may break after `&&`, `||` and `|` without ending the list.
+    var listEnds = sep === ';' || sep === '&' || (sep === '\n' && (text.trim() || !/^[&|]/.test(prevSep)));
+    if (sep === '&') now.dir = now.listDir;
+    else if (now.tentative && (listEnds || sep === '||')) now.dir = null;
+    if (listEnds || sep === '||') now.tentative = false;
+    if (listEnds) now.listDir = now.dir;
+
+    if (sep === '{') now.blocks++;
+    else if (sep === '}') { leaveBranch(); now.blocks--; }
+    else if (sep === '(' || (sep === '`' && !inTick)) { outer.push(now); now = scope(now.dir); }
+    else if (sep === ')' || sep === '`') now = outer.pop() || scope(null);
+    if (sep === '`') inTick = !inTick;
+    if (sep !== '\n' || listEnds) prevSep = sep;
+    i = end + sep.length;
+    if (!sep) break;
+  }
+  return targets;
+}
+
+module.exports = {
+  isPrCreateCommand: isPrCreateCommand,
+  prCreateTargets: prCreateTargets,
+  sanitizeShellData: sanitizeShellData,
+};

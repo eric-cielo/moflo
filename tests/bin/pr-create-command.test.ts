@@ -19,7 +19,9 @@
  * shapes) is covered separately in gate-pr-create-matcher-1410.test.ts.
  */
 import { describe, it, expect } from 'vitest';
-import { isPrCreateCommand, sanitizeShellData } from '../../bin/pr-create-command.cjs';
+import { homedir } from 'os';
+import { resolve } from 'path';
+import { isPrCreateCommand, prCreateTargets, sanitizeShellData } from '../../bin/pr-create-command.cjs';
 
 /** Readable multi-line fixtures without leaning on template-literal indentation. */
 const lines = (...l: string[]): string => l.join('\n');
@@ -314,5 +316,143 @@ describe('pr-create-command: sanitizeShellData', () => {
     const out = sanitizeShellData(lines('cat <<EOF', 'body', 'EOF', 'gh pr create'));
     expect(out.split('\n')).toHaveLength(4);
     expect(out.split('\n')[3]).toBe('gh pr create');
+  });
+});
+
+describe('pr-create-command: prCreateTargets (#1541)', () => {
+  const cwd = resolve('/work/repo');
+  const at = (...p: string[]) => resolve(cwd, ...p);
+  const dirs = (cmd: string) => prCreateTargets(cmd, cwd).map((t: { dir: string | null }) => t.dir);
+  const head = (cmd: string) => prCreateTargets(cmd, cwd)[0].head;
+
+  it.each([
+    ['no cd', 'gh pr create', at()],
+    ['relative', 'cd ../wt && gh pr create', at('../wt')],
+    ['newline', 'cd ../wt\ngh pr create', at('../wt')],
+    ['one after another', 'cd .. && cd wt && gh pr create', at('../wt')],
+    ['&> redirect', 'cd ../wt &>/dev/null && gh pr create', at('../wt')],
+    ['after another command', 'git fetch && cd ../wt && gh pr create', at('../wt')],
+    ['line break after &&', 'git fetch && cd ../wt &&\n gh pr create', at('../wt')],
+    ['inside a branch', 'if [ -d ../wt ]; then cd ../wt; gh pr create; fi', at('../wt')],
+    ['after a block without cd', 'if true; then echo hi; fi; gh pr create', at()],
+    ['guard block', 'cd ../wt || { echo no; exit 1; }; gh pr create', at('../wt')],
+    ['background list', 'cd ../wt && npm start & gh pr create', at()],
+    ['absolute', 'cd /work/wt && gh pr create', resolve('/work/wt')],
+    ['double quotes', 'cd "../my wt" && gh pr create', at('../my wt')],
+    ['single quotes', "cd '../my wt' && gh pr create", at('../my wt')],
+    ['escaped space', 'cd ../my\\ wt && gh pr create', at('../my wt')],
+    ['separator inside quotes', 'cd "../a;b" && gh pr create', at('../a;b')],
+    ['option', 'cd -P -- ../wt && gh pr create', at('../wt')],
+    ['redirect', 'cd ../wt >/dev/null 2>&1 && gh pr create', at('../wt')],
+    ['pushd', 'pushd ../wt && gh pr create', at('../wt')],
+    ['guard', 'cd ../wt || exit 1; gh pr create', at('../wt')],
+    ['condition', 'if cd ../wt; then gh pr create; fi', at('../wt')],
+    ['continuation', 'cd \\\n ../wt && gh pr create', at('../wt')],
+    ['comment', 'cd ../wt # the tree\ngh pr create', at('../wt')],
+    ['home', 'cd && gh pr create', homedir()],
+    ['tilde', 'cd ~/wt && gh pr create', resolve(homedir(), 'wt')],
+    ['subshell it runs in', '(cd ../wt && gh pr create)', at('../wt')],
+    ['subshell that ended', '(cd ../wt && git push) && gh pr create', at()],
+    ['substitution that ended', 'X="$(cd ../wt && pwd)"; gh pr create', at()],
+    ['pipeline', 'cd ../wt | cat; gh pr create', at()],
+    ['background', 'cd ../wt & gh pr create', at()],
+    ['git -C', 'git -C ../wt push && gh pr create', at()],
+    ['quoted cd', 'echo "cd ../wt" && gh pr create', at()],
+    ['cd as an argument', 'echo cd ../wt && gh pr create', at()],
+  ])('follows cd: %s', (_label, cmd, expected) => {
+    expect(dirs(cmd)).toEqual([expected]);
+  });
+
+  it.each([
+    'cd "$WT" && gh pr create',
+    'cd ${WT} && gh pr create',
+    'cd $(git rev-parse --show-toplevel) && gh pr create',
+    'cd "$(git rev-parse --show-toplevel)" && gh pr create',
+    'cd `pwd` && gh pr create',
+    'cd ../wt-* && gh pr create',
+    'cd ~someone/wt && gh pr create',
+    'cd - && gh pr create',
+    'cd ../a || cd ../b; gh pr create',
+    'pushd ../wt && popd && gh pr create',
+    'pushd -n ../wt; gh pr create',
+    'cd "$WT" && cd sub && gh pr create',
+    '[ -n "$X" ] && cd ../wt; gh pr create',
+    'if [ -d ../a ]; then cd ../a; else cd ../b; fi; gh pr create',
+    'cd ../a || { cd ../b; }; gh pr create',
+    'for d in a b; do cd ../wt; done; gh pr create',
+  ])('says it cannot tell: %s', (cmd) => {
+    expect(dirs(cmd)).toEqual([null]);
+  });
+
+  it.each([
+    'if x; then cd ../a; else cd ../b; fi; gh pr create',
+    'cd ../a || cd ../b; gh pr create',
+    'cd ../a || { cd ../b; }; gh pr create',
+  ])('then lists every directory it may be: %s', (cmd) => {
+    const [target] = prCreateTargets(cmd, cwd);
+    expect(target.maybe).toEqual(expect.arrayContaining([at(), at('../a'), at('../b')]));
+  });
+
+  it.each([
+    ['cd ..\\wt; gh pr create', at('../wt'), null],
+    ['Set-Location -Path "..\\my wt"; gh pr create', at('../my wt'), null],
+    ['gh pr create --title "a" `\n  --head topic', at(), 'topic'],
+    ['cd $env:WT; gh pr create', null, null],
+    ["gh pr create --body @'\nit's a\n'@ --head topic", at(), 'topic'],
+    ['cd ../sl/repo; gh pr create --head fix/sl-chdir', at('../sl/repo'), 'fix/sl-chdir'],
+  ])('reads PowerShell: %s', (cmd, dir, branch) => {
+    expect(prCreateTargets(cmd, cwd, true)).toMatchObject([{ dir, head: branch }]);
+  });
+
+  it.each([
+    ['invocations', 'gh pr create $(echo) '.repeat(5000)],
+    ['separate invocations', 'gh pr create; '.repeat(6)],
+    ['cds', `${'cd a; '.repeat(20_000)}gh pr create`],
+  ])('gives up quickly on too many %s', (_label, cmd) => {
+    const started = performance.now();
+    const targets = prCreateTargets(cmd, cwd);
+    if (_label !== 'invocations') expect(targets).toBeNull();
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
+  it('is certain again after an absolute cd', () => {
+    expect(dirs('cd "$X"; cd /work/wt && gh pr create')).toEqual([resolve('/work/wt')]);
+  });
+
+  it('reports every invocation', () => {
+    expect(dirs('(cd ../a && gh pr create); (cd ../b && gh pr create)')).toEqual([at('../a'), at('../b')]);
+  });
+
+  it.each([
+    ['gh pr create --fill', null],
+    ['gh pr create --head topic --fill', 'topic'],
+    ['gh pr create --head=topic', 'topic'],
+    ['gh pr create -H topic', 'topic'],
+    ['gh pr create -Htopic', 'topic'],
+    ['gh pr create -fH topic', 'topic'],
+    ['gh pr create --head old --head topic', 'topic'],
+    [`gh pr create${' -H old'.repeat(20_000)} -H topic`, 'topic'],
+    ['gh pr create --head "my topic"', 'my topic'],
+    ['gh pr create \\\n  --head topic', 'topic'],
+    ['gh pr create --head "$BRANCH"', undefined],
+    ['gh pr create --head $(cat branch)', undefined],
+    ['gh pr create --head "$(git branch --show-current)" --fill', null],
+    ['gh pr create --title "use --head other"', null],
+    ['gh pr create --body "$(cat notes; echo --head no)" --head topic', 'topic'],
+    ['gh pr create --fill; other --head no', null],
+    ['gh pr create --head-ish no', null],
+  ])('reads --head: %s', (cmd, expected) => {
+    expect(head(cmd)).toBe(expected);
+  });
+
+  it.runIf(process.platform === 'win32')('reads the Git Bash form of a drive', () => {
+    expect(dirs('cd /c/work/wt && gh pr create')).toEqual([resolve('C:/work/wt')]);
+  });
+
+  it('stays fast on a long body', () => {
+    const cmd = `cd ../wt && gh pr create --body "$(cat <<'EOF'\n${'some (text) with; signs && more\n'.repeat(5000)}EOF\n)" --head topic`;
+    const started = performance.now();
+    expect(prCreateTargets(cmd, cwd)).toMatchObject([{ dir: at('../wt'), head: 'topic' }]);
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 });
