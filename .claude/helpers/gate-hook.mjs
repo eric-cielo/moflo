@@ -41,6 +41,11 @@ if (typeof hookContext.session_id === 'string' && hookContext.session_id) {
 if (typeof hookContext.transcript_path === 'string' && hookContext.transcript_path) {
   env.HOOK_TRANSCRIPT_PATH = hookContext.transcript_path;
 }
+// #1541 — the directory the command starts in. In a git worktree it is not
+// CLAUDE_PROJECT_DIR, and the PR gates have to diff the branch the PR is for.
+if (typeof hookContext.cwd === 'string' && hookContext.cwd) {
+  env.HOOK_CWD = hookContext.cwd;
+}
 // #1447 — forward the user prompt. `gate.cjs` reads CLAUDE_USER_PROMPT to decide
 // whether a prompt needs a memory search, and this bridge never set it, so the
 // `prompt-state-reset` safety-net hook classified the EMPTY STRING on every

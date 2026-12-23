@@ -1504,10 +1504,13 @@ function creditIsLive(flag, stored, scope) {
 // session never reaches it.
 var LEGACY_PR_CREATE_RE = /(?:^|&&\s*|\|\|\s*|;\s*)\s*(?:[A-Z_][A-Z0-9_]*=\S+\s+)*gh\s+pr\s+create\b/;
 var prCreateMatcher = null;
+var prCreateTargets = null;
 function isPrCreateCommand(cmd) {
   if (prCreateMatcher === null) {
     try {
-      prCreateMatcher = require('./pr-create-command.cjs').isPrCreateCommand;
+      var prCreateModule = require('./pr-create-command.cjs');
+      prCreateMatcher = prCreateModule.isPrCreateCommand;
+      prCreateTargets = prCreateModule.prCreateTargets;
     } catch (e) {
       prCreateMatcher = false;
       process.stderr.write('moflo: pr-create-command.cjs unavailable (' + (e && e.message) + ') — PR gates fall back to the legacy matcher. Run `npx flo doctor --fix`.\n');
@@ -1630,51 +1633,109 @@ function classifyForGateSkip(state) {
   }
 
   // Baseline path: classify the whole branch vs merge-base.
-  var bases = ['origin/main', 'main', 'origin/master', 'master'];
-  for (var i = 0; i < bases.length; i++) {
-    var base;
-    try {
-      base = cp.execFileSync('git', ['merge-base', 'HEAD', bases[i]], {
-        cwd: PROJECT_DIR, encoding: 'utf-8', timeout: 2000, windowsHide: true,
-        stdio: ['ignore', 'pipe', 'ignore']
-      }).trim();
-    } catch (e) { continue; }
-    if (!base) continue;
-    var branchDiff = gitDiff(['diff', base + '...HEAD']);
-    var workTreeB = gitDiff(['diff', 'HEAD']);
-    if (branchDiff !== null && workTreeB !== null) {
-      var suffixB = untrackedSuffix();
-      if (suffixB === null) return null;
-      return tryClassify(branchDiff + (workTreeB ? '\n' + workTreeB : '') + suffixB, 'branch diff');
-    }
-    break;
+  var base = mergeBaseWithDefault(PROJECT_DIR, 'HEAD');
+  if (!base) return null;
+  var branchDiff = gitDiff(['diff', base + '...HEAD']);
+  var workTreeB = gitDiff(['diff', 'HEAD']);
+  if (branchDiff === null || workTreeB === null) return null;
+  var suffixB = untrackedSuffix();
+  if (suffixB === null) return null;
+  return tryClassify(branchDiff + (workTreeB ? '\n' + workTreeB : '') + suffixB, 'branch diff');
+}
+
+// stdout of a short git query run in `dir`, or null when it fails.
+function gitQuery(dir, args) {
+  try {
+    return cp.execFileSync('git', args, {
+      cwd: dir, encoding: 'utf-8', timeout: 2000, windowsHide: true,
+      stdio: ['ignore', 'pipe', 'ignore']
+    });
+  } catch (e) { return null; }
+}
+
+function firstAnswer(dir, argLists) {
+  for (var i = 0; i < argLists.length; i++) {
+    var out = (gitQuery(dir, argLists[i]) || '').trim();
+    if (out) return out;
   }
   return null;
 }
 
-// Get the file list changed on the current branch vs the merge-base with origin/main
-// (falling back to local main). Returns an array of repo-relative paths, or null on
-// failure — in which case callers MUST fall through to the standard gate (fail-safe).
-function getChangedFilesVsBase() {
-  var bases = ['origin/main', 'main', 'origin/master', 'master'];
-  var base = null;
-  for (var i = 0; i < bases.length; i++) {
-    try {
-      base = cp.execFileSync('git', ['merge-base', 'HEAD', bases[i]], {
-        cwd: PROJECT_DIR, encoding: 'utf-8', timeout: 2000, windowsHide: true,
-        stdio: ['ignore', 'pipe', 'ignore']
-      }).trim();
-      if (base) break;
-    } catch (e) { /* try next */ }
+function mergeBaseWithDefault(dir, tip) {
+  return firstAnswer(dir, ['origin/main', 'main', 'origin/master', 'master'].map(function(ref) {
+    return ['merge-base', tip, ref];
+  }));
+}
+
+// Get the file list changed on `head` (default: the branch checked out in `dir`)
+// vs the merge-base with origin/main (falling back to local main). Returns an array
+// of repo-relative paths, or null on failure — in which case callers MUST fall
+// through to the standard gate (fail-safe).
+function getChangedFilesVsBase(dir, head) {
+  var tips = ['HEAD'];
+  if (head) {
+    var branch = head.replace(/^[^:]*:/, ''); // `owner:branch` names a fork
+    // Both, since the PR is made from the remote one and the local may differ.
+    tips = ['refs/heads/', 'refs/remotes/origin/'].map(function(prefix) {
+      return (gitQuery(dir, ['rev-parse', '--verify', '--quiet', prefix + branch + '^{commit}']) || '').trim();
+    }).filter(function(sha, i, all) { return sha && all.indexOf(sha) === i; });
   }
-  if (!base) return null;
-  try {
-    var out = cp.execFileSync('git', ['diff', '--name-only', base + '...HEAD'], {
-      cwd: PROJECT_DIR, encoding: 'utf-8', timeout: 2000, windowsHide: true,
-      stdio: ['ignore', 'pipe', 'ignore']
+  var files = [];
+  for (var i = 0; i < tips.length; i++) {
+    var base = mergeBaseWithDefault(dir, tips[i]);
+    // -z: git otherwise quotes a non-ASCII name, and `"é.ts"` does not end in .ts.
+    var out = base && gitQuery(dir, ['diff', '--name-only', '-z', base + '...' + tips[i]]);
+    if (typeof out !== 'string') return null;
+    files = files.concat(out.split('\0').filter(Boolean));
+  }
+  return tips.length > 0 ? files : null;
+}
+
+// The one-line reason a PR needs no code gates: nothing it changes is source.
+// Null means "gate it", which includes a diff that is empty or cannot be read.
+//
+// #1541 — it is the PR's OWN branch that counts, so this looks where `gh` will
+// run, not at CLAUDE_PROJECT_DIR. From a worktree those differ, and reading the
+// main checkout both blocked docs PRs and, with a docs branch checked out there,
+// let source PRs through. When only the shell knows the directory (`cd "$DIR"`),
+// the project and every directory it may be must all be free of source. When only
+// the shell knows the `--head` branch, there is nothing to check, so gate it.
+//
+// Call after isPrCreateCommand, which loads prCreateTargets.
+var MAX_PR_LOOKUPS = 5; // several git calls each, inside gate-hook.mjs's 8 s
+function noSourceReason(cmd) {
+  var targets = [];
+  if (typeof prCreateTargets === 'function') {
+    try {
+      targets = prCreateTargets(cmd, process.env.HOOK_CWD || PROJECT_DIR, process.env.TOOL_NAME === 'PowerShell');
+    } catch (e) { /* use the project */ }
+  }
+  if (!targets || targets.some(function(t) { return t.head === undefined; })) return null;
+  if (targets.length === 0) targets = [{ dir: null, maybe: [], head: null }];
+  var lookups = new Map();
+  targets.forEach(function(t) {
+    (t.dir ? [t.dir] : [PROJECT_DIR].concat(t.maybe.filter(function(d) { return fs.existsSync(d); }))).forEach(function(dir) {
+      var at = path.resolve(dir);
+      lookups.set(at + '\0' + (t.head || ''), { dir: at, head: t.head });
     });
-    return out.split('\n').map(function(l) { return l.trim(); }).filter(Boolean);
-  } catch (e) { return null; }
+  });
+  if (lookups.size > MAX_PR_LOOKUPS) return null;
+  var names = new Set();
+  for (var lookup of lookups.values()) {
+    var files = getChangedFilesVsBase(lookup.dir, lookup.head);
+    if (!files || files.length === 0) return null;
+    files.forEach(function(f) { names.add(f); });
+  }
+  var changed = Array.from(names);
+  // Source is the inverse of the inert checks: `.github/workflows/foo.sh` has a
+  // source extension but an inert path, so it does not count.
+  var hasSource = changed.some(function(f) {
+    return SOURCE_FILE_RE.test(f) && !EDIT_RESET_SKIP_PATH_RE.test(f);
+  });
+  if (hasSource) return null;
+  var allDocs = changed.every(function(f) { return DOCS_ONLY_RE.test(f); });
+  return (allDocs ? 'Docs-only' : 'No source files in branch diff') +
+    ' (' + changed.length + ' file' + (changed.length === 1 ? '' : 's') + ')';
 }
 
 // #1374 — the missing half of the TaskCreate reminder.
@@ -2339,21 +2400,10 @@ switch (command) {
     // — i.e. NO source files in the diff — skip testing/simplify/learnings gates
     // and surface a one-line transparency note. Falls through to the standard gate
     // on any failure (no base, no diff, exec error) — fail-safe by design.
-    //
-    // Source-file detection is the inverse of the inert checks: a file is "source"
-    // when it matches SOURCE_FILE_RE AND is not inside an inert path. This catches
-    // `.github/workflows/foo.sh` (sh extension but path-inert → no source).
-    var changed = getChangedFilesVsBase();
-    if (changed && changed.length > 0) {
-      var hasSource = changed.some(function(f) {
-        return SOURCE_FILE_RE.test(f) && !EDIT_RESET_SKIP_PATH_RE.test(f);
-      });
-      if (!hasSource) {
-        var allDocs = changed.every(function(f) { return DOCS_ONLY_RE.test(f); });
-        var reason = allDocs ? 'Docs-only' : 'No source files in branch diff';
-        process.stdout.write(reason + ' (' + changed.length + ' file' + (changed.length === 1 ? '' : 's') + ') — skipping testing/simplify/learnings gates.\n');
-        break;
-      }
+    var exempt = noSourceReason(cmd);
+    if (exempt) {
+      process.stdout.write(exempt + ' — skipping testing/simplify/learnings gates.\n');
+      break;
     }
     // Expire any credit whose fingerprint no longer matches the code before
     // reading the flags. This is what catches the mutations reset-edit-gates
@@ -2423,16 +2473,10 @@ switch (command) {
     var cmd = process.env.TOOL_INPUT_command || '';
     if (!isPrCreateCommand(cmd)) break;
     // No-source-files exemption — a docs-only / path-inert diff needs no verify.
-    var changedD = getChangedFilesVsBase();
-    if (changedD && changedD.length > 0) {
-      var hasSourceD = changedD.some(function(f) {
-        return SOURCE_FILE_RE.test(f) && !EDIT_RESET_SKIP_PATH_RE.test(f);
-      });
-      if (!hasSourceD) {
-        var reasonD = changedD.every(function(f) { return DOCS_ONLY_RE.test(f); }) ? 'Docs-only' : 'No source files in branch diff';
-        process.stdout.write(reasonD + ' (' + changedD.length + ' file' + (changedD.length === 1 ? '' : 's') + ') — skipping verify-before-done gate.\n');
-        break;
-      }
+    var exemptD = noSourceReason(cmd);
+    if (exemptD) {
+      process.stdout.write(exemptD + ' — skipping verify-before-done gate.\n');
+      break;
     }
     var sd = readState();
     // Expire a verdict that no longer describes the code, for the same reason
