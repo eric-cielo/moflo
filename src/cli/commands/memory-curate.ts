@@ -142,7 +142,8 @@ export const curateCommand: Command = {
     let scratch: string | null = null;
     try {
       const plan = parsePlan(fs.readFileSync(path.resolve(planPath), 'utf-8'));
-      const operations = planOperations(plan, readLessons(memoryDbPath(projectRoot)));
+      const lessons = readLessons(memoryDbPath(projectRoot));
+      const operations = planOperations(plan, lessons);
       const changes = operations.stores.length + operations.deletes.length > 0;
 
       // Inside the project: the store silently swaps any path outside it for the live one.
@@ -174,7 +175,11 @@ export const curateCommand: Command = {
       const backup = path.join(mofloDir(projectRoot), 'backups', `pre-curate-${new Date().toISOString().replace(/[:.]/g, '-')}.db`);
       backupSnapshot({ projectRoot, toPath: backup });
       output.printInfo(`Undo with: flo memory restore --from "${backup}" --force`);
-      if (JSON.stringify(planOperations(plan, readLessons(memoryDbPath(projectRoot)))) !== JSON.stringify(operations)) {
+      const now = readLessons(memoryDbPath(projectRoot));
+      const touched = [
+        ...(plan.merge ?? []).flatMap((m) => [m.into, ...m.from]), ...(plan.rewrite ?? []).map((r) => r.key), ...(plan.retire ?? []),
+      ];
+      if (touched.some((key) => JSON.stringify(now.get(key)) !== JSON.stringify(lessons.get(key)))) {
         throw new Error('another session changed these lessons meanwhile. Nothing was changed; run it again');
       }
       await applyLive(operations);

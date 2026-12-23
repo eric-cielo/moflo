@@ -223,11 +223,11 @@ export interface ApplyReport {
 
 // A source without a vector clears the target's, unless the text it describes stays.
 const UPDATE_ROW_SQL =
-  `UPDATE memory_entries SET content = ?1, type = ?2, tags = ?3, metadata = ?4, ` +
-  `embedding = COALESCE(?5, CASE WHEN content = ?1 THEN embedding END), ` +
-  `embedding_model = COALESCE(?6, CASE WHEN content = ?1 THEN embedding_model END), ` +
-  `embedding_dimensions = COALESCE(?7, CASE WHEN content = ?1 THEN embedding_dimensions END), ` +
-  `updated_at = ?8, status = 'active' WHERE namespace = ?9 AND key = ?10`;
+  `UPDATE memory_entries SET content = ?, type = ?, tags = ?, metadata = ?, ` +
+  `embedding = COALESCE(?, CASE WHEN content = ? THEN embedding END), ` +
+  `embedding_model = COALESCE(?, CASE WHEN content = ? THEN embedding_model END), ` +
+  `embedding_dimensions = COALESCE(?, CASE WHEN content = ? THEN embedding_dimensions END), ` +
+  `updated_at = ?, status = 'active' WHERE namespace = ? AND key = ?`;
 
 const ARCHIVE_DURABLE_ROW_SQL =
   `UPDATE memory_entries SET status = '${ARCHIVED_STATUS}', updated_at = ?, ` +
@@ -338,8 +338,11 @@ export function applyDurableActions(
           payload.tags,
           payload.metadata,
           payload.embedding,
+          payload.content,
           payload.embeddingModel,
+          payload.content,
           payload.embeddingDimensions,
+          payload.content,
           payload.updatedAt,
           payload.namespace,
           payload.key,

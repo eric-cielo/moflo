@@ -435,17 +435,18 @@ describe('flo memory curate', () => {
     expect((await get('both')).triggers).toEqual(['cars: car car', 'violin', 'baking: bread bread']);
   });
 
-  it('does not overwrite a lesson another session changed while it measured', async () => {
-    const plan = { queries, rewrite: [{ key: 'baking', value: 'bread', triggers: ['violin'] }], merge: [{ into: 'both', from: ['cars'], value: 'car' }] };
+  it.each(['cars', 'baking', 'noise-0'])('does not overwrite or delete a lesson another session changed while it measured: %s', async (key) => {
+    const plan = { queries, rewrite: [{ key: 'baking', value: 'bread', triggers: ['violin'] }], merge: [{ into: 'both', from: ['cars'], value: 'car' }], retire: ['noise-0'] };
     const report = curate(plan, true);
     vi.spyOn(output, 'printTable').mockImplementation(() => {
       const db = new DatabaseSync(dbFile());
-      db.exec(`UPDATE memory_entries SET content = 'car, newer' WHERE key = 'cars'`);
+      db.exec(`UPDATE memory_entries SET content = 'car, newer' WHERE key = '${key}'`);
       db.close();
     });
     expect((await report).success).toBe(false);
     expect(printed).toContain('another session changed');
-    expect((await get('cars')).value).toBe('car, newer');
+    expect((await get(key)).value).toBe('car, newer');
+    expect(live()).not.toContain('both');
   });
 
   it('says which merges no search asks about', async () => {
