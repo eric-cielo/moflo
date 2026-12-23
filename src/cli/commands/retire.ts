@@ -85,7 +85,7 @@ export const retireCommand: Command = {
 
     // Parser normalises kebab-case flag names to camelCase before storing
     // (#787). Read as ctx.flags.<camelCase> — bracket-with-kebab is always
-    // undefined and ESLint blocks that pattern.
+    // undefined and lint blocks that pattern.
     let args: string[];
     if (ctx.flags.rebuildHashes) {
       args = ['--rebuild-hashes'];

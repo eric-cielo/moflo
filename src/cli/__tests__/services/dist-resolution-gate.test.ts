@@ -10,7 +10,7 @@
  *   await import(pathToFileURL(resolve(cliPkgRoot, '..', 'spells', 'dist',
  *     'core', 'platform-sandbox.js')).href)
  * — a path computed at runtime that pointed to a sibling workspace package
- * deleted in epic #586. ESLint can't see that the path is broken (#782's
+ * deleted in epic #586. Lint can't see that the path is broken (#782's
  * traversal rule catches the literal `..` chain, but a contributor could
  * still smuggle the bad path through a constant), so we statically extract
  * targets here and assert they exist in the post-build layout.

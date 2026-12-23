@@ -40,14 +40,14 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import ts from 'typescript';
+import { parseSync, Visitor } from 'oxc-parser';
 import { describe, expect, it } from 'vitest';
 
 import { defaultMofloYamlConfig, renderMofloYaml } from '../../src/cli/init/moflo-yaml-template.js';
 import { generateClaudeMd } from '../../src/cli/init/claudemd-generator.js';
 import { generateGateScript } from '../../src/cli/init/helpers-generator.js';
 
-import { REPO_ROOT } from './_helpers/eslint-harness.js';
+import { REPO_ROOT } from './_helpers/lint-harness.js';
 import { trackedFiles } from './_helpers/tracked-files.js';
 
 /**
@@ -157,7 +157,7 @@ const SCANNED_DIRS = [
  * prints: the test gate's block message carried one, so every consumer whose tests
  * hadn't run saw a moflo issue number in their terminal.
  *
- * Only string literals are scanned, via the TypeScript parser rather than a regex,
+ * Only string literals are scanned, via a real parser rather than a regex,
  * so a `'` inside a comment can never be mistaken for the start of a literal.
  *
  * `gate.cjs` is checked in all three of its incarnations, because none is derived
@@ -174,24 +174,22 @@ const HELPER_FILES_WITH_RUNTIME_TEXT = ['bin/gate.cjs', '.claude/helpers/gate.cj
 
 /** String-literal text of a source file, comments excluded by construction. */
 function stringLiterals(source: string, fileName: string): Array<{ text: string; line: number }> {
-  const sf = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true);
+  const { program, errors } = parseSync(fileName, source);
+  // A file that does not parse yields few or no strings, which would pass unread.
+  if (errors.length > 0) throw new Error(`${fileName}: ${errors[0].message}`);
+
   const found: Array<{ text: string; line: number }> = [];
-
-  const visit = (node: ts.Node): void => {
-    if (
-      ts.isStringLiteral(node) ||
-      ts.isNoSubstitutionTemplateLiteral(node) ||
-      ts.isTemplateHead(node) ||
-      ts.isTemplateMiddle(node) ||
-      ts.isTemplateTail(node)
-    ) {
-      const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
-      found.push({ text: node.text, line: line + 1 });
-    }
-    ts.forEachChild(node, visit);
+  const add = (text: string, start: number): void => {
+    found.push({ text, line: source.slice(0, start).split('\n').length });
   };
-
-  visit(sf);
+  new Visitor({
+    Literal(node) {
+      if (typeof node.value === 'string') add(node.value, node.start);
+    },
+    TemplateElement(node) {
+      add(node.value.cooked ?? node.value.raw, node.start);
+    },
+  }).visit(program);
   return found;
 }
 

@@ -493,7 +493,7 @@ export function verifyNoInlineHashEmbeddings(consumerDir) {
 
 /**
  * Epic #527 story #532: scans the installed moflo dist tree for any banned
- * hash-embedding identifier. The ESLint guard catches these in source; this
+ * hash-embedding identifier. The lint guard catches these in source; this
  * check catches them in compiled output — e.g. a bundled copy, a transform
  * that resurrects a deleted helper, or a vendored file that slipped past
  * lint.

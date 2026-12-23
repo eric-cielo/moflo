@@ -1,5 +1,5 @@
 /**
- * Cross-cutting source guards (flat config).
+ * Cross-cutting source guards (oxlint).
  *
  * Originated as the hash-embedding regression guard (epic #527, story #532)
  * and now hosts the small set of structural rules that protect consumer
@@ -14,17 +14,16 @@
  * Each rule cluster has its own selectors block — keep new clusters
  * similarly delineated so the file stays scannable.
  *
- * This is deliberately NOT a style config: there is no `extends`, and the only
- * enabled rules are `no-restricted-syntax` and `no-restricted-imports`. Every
+ * This is deliberately NOT a style config: oxlint's default rules are off, and
+ * the only enabled rules are `guards/no-restricted-syntax` (from the local
+ * plugin `scripts/oxlint-source-guards.mjs`) and `no-restricted-imports`. Every
  * guard is a hand-written esquery selector, so a toolchain bump can break one
- * silently while lint stays green. `tests/guards/source-guards.test.ts` and
- * `tests/guards/hash-fallback-guard.test.ts` drive the real ESLint API to
+ * silently while lint stays green. oxlint's JS plugin support is still alpha,
+ * which makes that more likely. `tests/guards/source-guards.test.ts` and
+ * `tests/guards/hash-fallback-guard.test.ts` run the real oxlint binary to
  * prove each cluster still fires and each exemption still exempts (#1319) —
  * extend them alongside any new cluster here.
  */
-
-import tsParser from '@typescript-eslint/parser';
-import tsPlugin from '@typescript-eslint/eslint-plugin';
 
 const BANNED_EMBEDDING_MESSAGE =
   'Hash embeddings are permanently banned (epic #527, story #532). ' +
@@ -159,7 +158,7 @@ const PATH_TRAVERSAL_SELECTORS = [
 //   2. Log to stderr / a logger:
 //      `} catch (e) { console.error('X:', e); return { ..., status: 'warn' }; }`
 //   3. Re-throw with context (no warn return at all)
-//   4. Inline exemption: `// eslint-disable-next-line no-restricted-syntax -- <reason>`
+//   4. Inline exemption: `// oxlint-disable-next-line guards/no-restricted-syntax -- <reason>`
 //
 // Selector matches a CatchClause whose body returns an object with the literal
 // property `status: 'warn'`, AND has no `console.*` / `logger.*` call, AND has
@@ -277,8 +276,10 @@ const ALL_SYNTAX_SELECTORS = [
 const allSelectorsExcept = exempt =>
   ALL_SYNTAX_SELECTORS.filter(s => !exempt.includes(s));
 
+const SYNTAX_RULE = 'guards/no-restricted-syntax';
+
 const bannedEmbeddingRules = {
-  'no-restricted-syntax': ['error', ...ALL_SYNTAX_SELECTORS],
+  [SYNTAX_RULE]: ['error', ...ALL_SYNTAX_SELECTORS],
   'no-restricted-imports': [
     'error',
     {
@@ -293,136 +294,109 @@ const bannedEmbeddingRules = {
   ],
 };
 
-const LANGUAGE_OPTIONS = {
-  ecmaVersion: 2022,
-  sourceType: 'module',
+export default {
+  plugins: [],
+  categories: { correctness: 'off' },
+  jsPlugins: ['./scripts/oxlint-source-guards.mjs'],
+  ignorePatterns: [
+    '**/node_modules/**',
+    '**/dist/**',
+    '.moflo/**',
+    '.claude-flow/**',
+    '.swarm/**',
+    'harness/**/.work/**',
+    // The repo's top-level non-source trees. The leading slash anchors each one:
+    // without it `spells/` would also exclude `src/cli/spells/` (#1319).
+    '/spells/**',
+    '/scripts/**',
+    '/examples/**',
+    '/data/**',
+    '/docs/**',
+    '/tests/fixtures/**',
+    '**/*.d.ts',
+  ],
+  overrides: [
+    {
+      files: ['src/**/*.ts', 'src/**/*.tsx', 'src/**/*.mts', 'src/**/*.cts'],
+      rules: bannedEmbeddingRules,
+    },
+    {
+      // JS/MJS/CJS across src, bin, and the shipped `.claude/scripts/` helpers
+      // (issue #545 pulled the last group in — it was previously invisible to
+      // the guard because lint only targeted src/ + bin/).
+      files: [
+        'src/**/*.js',
+        'src/**/*.mjs',
+        'src/**/*.cjs',
+        'bin/**/*.js',
+        'bin/**/*.mjs',
+        'bin/**/*.cjs',
+        '.claude/scripts/**/*.js',
+        '.claude/scripts/**/*.mjs',
+        '.claude/scripts/**/*.cjs',
+      ],
+      rules: bannedEmbeddingRules,
+    },
+    {
+      // The embedding-hygiene doctor is the legitimate detector for the banned
+      // `domain-aware-hash*` model tag — its entire purpose is to find rows in
+      // the user's memory DB that still carry the retired model label. The
+      // identifier rule still applies (no resurrected hashEmbed/HashEmbedding*
+      // function names), but the literal-prefix selectors are allowed here.
+      files: ['src/cli/commands/doctor-embedding-hygiene.ts'],
+      rules: {
+        [SYNTAX_RULE]: [
+          'error',
+          ...allSelectorsExcept(BANNED_LITERAL_SELECTORS),
+        ],
+      },
+    },
+    {
+      // Issue #782: the canonical `mofloPath()` helper is itself the sanctioned
+      // escape hatch from the path-traversal rule. It does NOT use `'..', '..'`
+      // literals (it walks via `dirname()` until it finds the moflo
+      // package.json), so this exemption is defensive — keeps the rule from
+      // accidentally firing if the helper is ever rewritten.
+      files: ['src/cli/shared/core/moflo-package-root.ts'],
+      rules: {
+        [SYNTAX_RULE]: [
+          'error',
+          ...allSelectorsExcept(PATH_TRAVERSAL_SELECTORS),
+        ],
+      },
+    },
+    {
+      // Test-only deterministic mocks are explicitly allowed to reference the
+      // hash-embedding identifiers so existing guidance-retriever test fixtures
+      // continue to work. They are NOT exported from any package.
+      //
+      // Patterns cover every test/mock/benchmark convention we actually use:
+      //  - `__tests__/`, `*.test.*`, `*.spec.*` — standard vitest layouts
+      //  - `__mocks__/` — vitest manual mock dirs (incl. production-adjacent
+      //    mock-provider modules imported from prod via `useMockEmbeddings`)
+      //  - `tests/` — package-level alt layout (e.g. guidance package)
+      //  - `benchmarks/`, `*.bench.ts`, `*.perf.ts` — microbenchmarks /
+      //    perf-threshold suites that simulate hash embeddings intentionally
+      //    to measure vector-math throughput. `*.perf.ts` runs via
+      //    `npm run bench` (#956); excluded from npm publish via package.json
+      //    `!**/*.perf.js`, so this allowlist is dev-only — never ships.
+      files: [
+        'src/**/__tests__/**',
+        'src/**/__mocks__/**',
+        'src/**/tests/**',
+        'src/**/benchmarks/**',
+        'src/**/*.test.ts',
+        'src/**/*.test.js',
+        'src/**/*.bench.ts',
+        'src/**/*.perf.ts',
+        'src/**/*.spec.ts',
+        'src/**/*.spec.js',
+        'src/__tests__/**',
+      ],
+      rules: {
+        [SYNTAX_RULE]: 'off',
+        'no-restricted-imports': 'off',
+      },
+    },
+  ],
 };
-
-export default [
-  {
-    ignores: [
-      '**/node_modules/**',
-      '**/dist/**',
-      '.moflo/**',
-      '.claude-flow/**',
-      '.swarm/**',
-      'harness/**/.work/**',
-      // These five are the repo's top-level non-source trees. Under eslintrc
-      // they were written bare (`spells/`, `data/`, …), where an unanchored
-      // pattern matched at EVERY level — so `src/cli/spells/`,
-      // `src/cli/data/`, `src/cli/scripts/`, `src/cli/guidance/scripts/` and
-      // `src/helpers/docs/` were swept out of the guard too, almost certainly
-      // by accident. Flat config makes the anchoring explicit, so these are
-      // now top-level only: 171 source files come back under the guard, all
-      // of them already clean (#1319).
-      'spells/**',
-      'scripts/**',
-      'examples/**',
-      'data/**',
-      'docs/**',
-      'tests/fixtures/**',
-      '**/*.d.ts',
-    ],
-  },
-  {
-    // Flat config flipped `reportUnusedDisableDirectives` from off to "warn",
-    // and `npm run lint` runs at `--max-warnings 0`. Here the signal is a
-    // 100% false positive by construction: this config enables no core style
-    // rules and no `@typescript-eslint` rules, so every
-    // `eslint-disable @typescript-eslint/no-explicit-any` / `no-console`
-    // comment in source is "unused" from ESLint's point of view — 27 of them
-    // at migration time. Those comments document intent for anyone who later
-    // turns a recommended set on; deleting them to silence a warning this
-    // config can never legitimately raise would be the wrong trade (#1319).
-    linterOptions: { reportUnusedDisableDirectives: 'off' },
-  },
-  {
-    files: ['src/**/*.ts', 'src/**/*.tsx', 'src/**/*.mts', 'src/**/*.cts'],
-    languageOptions: { ...LANGUAGE_OPTIONS, parser: tsParser },
-    // Plugin is registered here only so existing `eslint-disable-next-line
-    // @typescript-eslint/*` comments in source do not trip "rule not found"
-    // errors. No rules from this plugin are enabled — this config is
-    // intentionally scoped to the structural guards.
-    plugins: { '@typescript-eslint': tsPlugin },
-    rules: bannedEmbeddingRules,
-  },
-  {
-    // JS/MJS/CJS across src, bin, and the shipped `.claude/scripts/` helpers
-    // (issue #545 pulled the last group in — it was previously invisible to
-    // the guard because lint only targeted src/ + bin/).
-    files: [
-      'src/**/*.js',
-      'src/**/*.mjs',
-      'src/**/*.cjs',
-      'bin/**/*.js',
-      'bin/**/*.mjs',
-      'bin/**/*.cjs',
-      '.claude/scripts/**/*.js',
-      '.claude/scripts/**/*.mjs',
-      '.claude/scripts/**/*.cjs',
-    ],
-    languageOptions: LANGUAGE_OPTIONS,
-    rules: bannedEmbeddingRules,
-  },
-  {
-    // The embedding-hygiene doctor is the legitimate detector for the banned
-    // `domain-aware-hash*` model tag — its entire purpose is to find rows in
-    // the user's memory DB that still carry the retired model label. The
-    // identifier rule still applies (no resurrected hashEmbed/HashEmbedding*
-    // function names), but the literal-prefix selectors are allowed here.
-    files: ['src/cli/commands/doctor-embedding-hygiene.ts'],
-    rules: {
-      'no-restricted-syntax': [
-        'error',
-        ...allSelectorsExcept(BANNED_LITERAL_SELECTORS),
-      ],
-    },
-  },
-  {
-    // Issue #782: the canonical `mofloPath()` helper is itself the sanctioned
-    // escape hatch from the path-traversal rule. It does NOT use `'..', '..'`
-    // literals (it walks via `dirname()` until it finds the moflo
-    // package.json), so this exemption is defensive — keeps the rule from
-    // accidentally firing if the helper is ever rewritten.
-    files: ['src/cli/shared/core/moflo-package-root.ts'],
-    rules: {
-      'no-restricted-syntax': [
-        'error',
-        ...allSelectorsExcept(PATH_TRAVERSAL_SELECTORS),
-      ],
-    },
-  },
-  {
-    // Test-only deterministic mocks are explicitly allowed to reference the
-    // hash-embedding identifiers so existing guidance-retriever test fixtures
-    // continue to work. They are NOT exported from any package.
-    //
-    // Patterns cover every test/mock/benchmark convention we actually use:
-    //  - `__tests__/`, `*.test.*`, `*.spec.*` — standard vitest layouts
-    //  - `__mocks__/` — vitest manual mock dirs (incl. production-adjacent
-    //    mock-provider modules imported from prod via `useMockEmbeddings`)
-    //  - `tests/` — package-level alt layout (e.g. guidance package)
-    //  - `benchmarks/`, `*.bench.ts`, `*.perf.ts` — microbenchmarks /
-    //    perf-threshold suites that simulate hash embeddings intentionally
-    //    to measure vector-math throughput. `*.perf.ts` runs via
-    //    `npm run bench` (#956); excluded from npm publish via package.json
-    //    `!**/*.perf.js`, so this allowlist is dev-only — never ships.
-    files: [
-      'src/**/__tests__/**',
-      'src/**/__mocks__/**',
-      'src/**/tests/**',
-      'src/**/benchmarks/**',
-      'src/**/*.test.ts',
-      'src/**/*.test.js',
-      'src/**/*.bench.ts',
-      'src/**/*.perf.ts',
-      'src/**/*.spec.ts',
-      'src/**/*.spec.js',
-      'src/__tests__/**',
-    ],
-    rules: {
-      'no-restricted-syntax': 'off',
-      'no-restricted-imports': 'off',
-    },
-  },
-];

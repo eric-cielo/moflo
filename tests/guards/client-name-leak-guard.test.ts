@@ -33,7 +33,7 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { REPO_ROOT } from './_helpers/eslint-harness.js';
+import { REPO_ROOT } from './_helpers/lint-harness.js';
 import { trackedFiles } from './_helpers/tracked-files.js';
 
 /**

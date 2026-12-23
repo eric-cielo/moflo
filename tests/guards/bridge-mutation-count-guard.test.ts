@@ -35,7 +35,7 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { REPO_ROOT } from './_helpers/eslint-harness.js';
+import { REPO_ROOT } from './_helpers/lint-harness.js';
 
 const BRIDGE_PATH = join(REPO_ROOT, 'src', 'cli', 'memory', 'memory-bridge.ts');
 
