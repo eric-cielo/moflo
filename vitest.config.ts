@@ -13,7 +13,7 @@ export const isolationTests = [
   // Spawns real `git` subprocesses to build temp repos per probe (#1093 already
   // moved the classifier probes in-process; setup still shells out). Passes
   // alone and in lighter runs, but the extra fork load from #1198's new bin
-  // tests tips its git setup past timeout under maxForks=2 Windows contention.
+  // tests tips its git setup past timeout under parallel Windows contention.
   'tests/bin/simplify-classify.test.ts',
   'src/cli/memory/database-provider.test.ts',
   'src/cli/__tests__/spells/sandbox-tier-integration.test.ts',
@@ -21,7 +21,7 @@ export const isolationTests = [
   'src/cli/__tests__/spells/integration/permission-system-e2e.test.ts',
   'src/cli/__tests__/spells/integration/spell-engine-e2e.test.ts',
   'tests/system/pluggable-steps-system.test.ts',
-  // Timing-based parallelism assertion — Windows maxForks contention pushes
+  // Timing-based parallelism assertion — Windows fork contention pushes
   // the 75ms threshold over on full-suite runs; passes alone consistently.
   'src/cli/__tests__/spells/preflights.test.ts',
   // Command-index registration — dynamic import of the command registry
@@ -29,7 +29,7 @@ export const isolationTests = [
   'src/cli/__tests__/spell-command.test.ts',
   // CLI/spell dynamic-import heavy tests — all pass cleanly alone but
   // intermittently exceed their per-test timeouts under full-suite load
-  // (maxForks=2 + Windows fork contention). Confirmed green in isolation.
+  // (Windows fork contention). Confirmed green in isolation.
   'src/cli/__tests__/doctor-checks-deep.test.ts',
   // Issue #818 — doctor-checks-swarm dynamically imports dist mcp-tools and
   // exercises the real UnifiedSwarmCoordinator end-to-end. Same dynamic-import
@@ -56,7 +56,7 @@ export const isolationTests = [
   'tests/bin/gate-prompt-arming-1447.test.ts',
   // First-run downloads the ~90 MB ONNX model (Hugging Face, else GCS) and runs real ORT
   // inference — competes for CPU/network with parallel benchmarks under
-  // maxForks=2 and pushes neighboring tests over their timeouts. Cached
+  // the parallel pass and pushes neighboring tests over their timeouts. Cached
   // runs are <2 s but the cache-cold path is the one CI exercises.
   'src/cli/__tests__/embeddings/fastembed-inline-integration.test.ts',
   // Issue #617 — full-suite Windows fork contention triage. Across 4
@@ -102,7 +102,7 @@ export const isolationTests = [
   'src/cli/memory/controller-registry.test.ts',
   // Both files load real fastembed via runEmbeddingsMigrationIfNeeded; the
   // ONNX model is lazy-loaded on first use and re-loading per fork under
-  // maxForks=2 contention pushes the runUpgrade tests past their timeout.
+  // parallel contention pushes the runUpgrade tests past their timeout.
   // Pass cleanly in isolation in <2 s.
   'src/cli/__tests__/services/embeddings-migration.test.ts',
   'src/cli/__tests__/services/embeddings-migration-callbacks.test.ts',
@@ -171,9 +171,6 @@ export default defineConfig({
     // kill workers and cause vitest to exit 1 even when all tests pass.
     // Vitest 4 moved pool options to top-level (poolOptions is removed).
     execArgv: ['--max-old-space-size=12288'],
-    // Limit concurrency to reduce memory pressure on Windows
-    maxForks: 2,
-    minForks: 1,
     // Only include our own test files — prevents picking up tests from
     // node_modules (agentdb, pnpm, etc.) that cause segfaults.
     include: [

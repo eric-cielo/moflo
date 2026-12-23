@@ -131,7 +131,7 @@ describe('Spell MCP Tools — Engine Integration', () => {
     const tool = findTool('spell_cast');
     // Use a `wait` step rather than `bash` — exercises the same engine
     // execution path (parse YAML → resolve step command → run → record
-    // result) without spawning a subprocess. Bash forks under maxForks=2
+    // result) without spawning a subprocess. Bash forks under
     // contention pushed this test past its budget on Windows.
     const yamlContent = `
 name: inline-test

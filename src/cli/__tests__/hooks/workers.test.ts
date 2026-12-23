@@ -608,7 +608,7 @@ describe('Built-in Workers', () => {
 
   it('should run git worker', async () => {
     // Override the built-in git worker, which spawns 3 git subprocesses
-    // (branch / status / log). On Windows under maxForks=2 fork contention,
+    // (branch / status / log). On Windows under fork contention,
     // cmd.exe + git.exe spawn time amplifies and pushes the test past its
     // budget. The handler shape is what the integration cares about — that
     // it returns the documented \`available\` field.

@@ -520,7 +520,7 @@ describe('Decision Transformer', () => {
   it('should complete training within 500ms (smoke check)', () => {
     // 500ms — same generous smoke bound as the DQN test above. Catches
     // catastrophic regressions (10s+ training) without flaking under
-    // Windows maxForks=2 fork contention. See commit e18e56b15.
+    // Windows fork contention. See commit e18e56b15.
     for (let i = 0; i < 3; i++) {
       dt.addTrajectory(createTestTrajectory(5));
     }

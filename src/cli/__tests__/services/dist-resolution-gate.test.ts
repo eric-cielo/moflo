@@ -138,7 +138,7 @@ describe('dist resolution gate (issue #781 / #783)', () => {
   // Reset inside beforeAll so watch-mode re-runs don't accumulate entries.
   //
   // 30 s hook timeout: the dist tree is ~560 files / 19 MB and the sync
-  // readFile + regex sweep runs in ~1.5 s alone. Under maxForks=2 Windows
+  // readFile + regex sweep runs in ~1.5 s alone. Under Windows
   // fork contention the file-level setup window has flaked out under the
   // default 10 s, manifesting as "test file failed to import" (issue #864).
   let allTargets: Target[] = [];

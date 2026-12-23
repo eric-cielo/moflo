@@ -108,12 +108,12 @@ async function main() {
     console.log(`\n✓ Parallel suite: ${main.passed} tests passed`);
   }
 
-  // ── Pass 2: Isolation tests (single batch, serialized via maxForks:1) ──
+  // ── Pass 2: Isolation tests (single batch, serialized via maxWorkers: 1) ──
   //
   // Previously this spawned one vitest process per file. Each cold-boot
   // costs 3-6s for ts-node + plugin + transform setup, adding 30-60s of
   // pure startup overhead across the list. A single invocation with
-  // maxForks:1 gives us the same one-at-a-time execution with a single
+  // maxWorkers: 1 gives us the same one-at-a-time execution with a single
   // cold-boot, typically cutting Pass 2 wall time in half.
   //
   // Dev escape hatch: MOFLO_TEST_SKIP_ISOLATION=1 skips Pass 2 entirely for

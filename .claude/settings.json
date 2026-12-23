@@ -7,12 +7,12 @@
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs\" check-before-implement",
-            "timeout": 3000
+            "timeout": 10
           },
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/helpers/hook-handler.cjs\" post-edit",
-            "timeout": 5000
+            "timeout": 10
           }
         ]
       },
@@ -22,7 +22,7 @@
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs\" check-before-scan",
-            "timeout": 3000
+            "timeout": 10
           }
         ]
       },
@@ -32,7 +32,7 @@
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs\" check-before-read",
-            "timeout": 3000
+            "timeout": 10
           }
         ]
       },
@@ -42,22 +42,22 @@
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs\" check-dangerous-command",
-            "timeout": 2000
+            "timeout": 10
           },
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs\" check-before-pr",
-            "timeout": 2000
+            "timeout": 10
           },
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs\" check-before-done",
-            "timeout": 2000
+            "timeout": 10
           },
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs\" check-bash-memory",
-            "timeout": 2000
+            "timeout": 10
           }
         ]
       },
@@ -67,7 +67,7 @@
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs\" check-before-agent",
-            "timeout": 2000
+            "timeout": 10
           }
         ]
       }
@@ -79,12 +79,12 @@
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/helpers/hook-handler.cjs\" post-edit",
-            "timeout": 5000
+            "timeout": 10
           },
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs\" reset-edit-gates",
-            "timeout": 2000
+            "timeout": 10
           }
         ]
       },
@@ -94,7 +94,7 @@
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/helpers/hook-handler.cjs\" post-task",
-            "timeout": 5000
+            "timeout": 10
           }
         ]
       },
@@ -104,7 +104,7 @@
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/helpers/gate.cjs\" record-task-created",
-            "timeout": 2000
+            "timeout": 10
           }
         ]
       },
@@ -114,12 +114,12 @@
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs\" record-test-run",
-            "timeout": 2000
+            "timeout": 10
           },
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs\" record-bash-swarm-init",
-            "timeout": 2000
+            "timeout": 10
           }
         ]
       },
@@ -129,12 +129,12 @@
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs\" record-skill-run",
-            "timeout": 2000
+            "timeout": 10
           },
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs\" record-verify-run",
-            "timeout": 2000
+            "timeout": 10
           }
         ]
       },
@@ -144,7 +144,7 @@
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs\" record-memory-searched",
-            "timeout": 3000
+            "timeout": 10
           }
         ]
       },
@@ -154,12 +154,12 @@
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/helpers/gate.cjs\" record-learnings-stored",
-            "timeout": 2000
+            "timeout": 10
           },
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs\" record-verify-outcome",
-            "timeout": 2000
+            "timeout": 10
           }
         ]
       },
@@ -169,7 +169,7 @@
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/helpers/gate.cjs\" record-swarm-init",
-            "timeout": 2000
+            "timeout": 10
           }
         ]
       },
@@ -179,7 +179,7 @@
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/helpers/gate.cjs\" record-hive-init",
-            "timeout": 2000
+            "timeout": 10
           }
         ]
       }
@@ -190,7 +190,7 @@
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/helpers/prompt-hook.mjs\"",
-            "timeout": 3000
+            "timeout": 10
           }
         ]
       },
@@ -199,7 +199,7 @@
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/helpers/gate-hook.mjs\" prompt-state-reset",
-            "timeout": 3000
+            "timeout": 10
           }
         ]
       },
@@ -208,7 +208,7 @@
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/scripts/meditate-capture.mjs\" meditate-detect",
-            "timeout": 3000
+            "timeout": 10
           }
         ]
       }
@@ -219,7 +219,12 @@
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/helpers/subagent-start.cjs\"",
-            "timeout": 2000
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/helpers/agent-tracker.cjs\" record-agent-start",
+            "timeout": 10
           }
         ]
       }
@@ -230,12 +235,12 @@
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/scripts/session-start-launcher.mjs\"",
-            "timeout": 5000
+            "timeout": 300
           },
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/helpers/auto-memory-hook.mjs\" import",
-            "timeout": 8000
+            "timeout": 15
           }
         ]
       }
@@ -245,23 +250,18 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/helpers/hook-handler.cjs\" session-end",
-            "timeout": 5000
-          },
-          {
-            "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/helpers/auto-memory-hook.mjs\" sync",
-            "timeout": 10000
+            "timeout": 15
           },
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/scripts/session-continuity.mjs\" capture",
-            "timeout": 5000
+            "timeout": 10
           },
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/scripts/meditate-capture.mjs\" meditate-scrape",
-            "timeout": 5000
+            "timeout": 10
           }
         ]
       }
@@ -272,7 +272,7 @@
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/helpers/gate.cjs\" compact-guidance",
-            "timeout": 3000
+            "timeout": 10
           }
         ]
       }
@@ -283,7 +283,29 @@
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/helpers/hook-handler.cjs\" notification",
-            "timeout": 3000
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/helpers/hook-handler.cjs\" session-end",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/helpers/agent-tracker.cjs\" record-agent-stop",
+            "timeout": 10
           }
         ]
       }
@@ -310,7 +332,6 @@
     ]
   },
   "env": {
-    "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1",
     "MOFLO_V3_ENABLED": "true",
     "MOFLO_HOOKS_ENABLED": "true"
   },
@@ -321,30 +342,6 @@
       "os": "windows",
       "arch": "x64",
       "shell": "powershell"
-    },
-    "agentTeams": {
-      "enabled": true,
-      "teammateMode": "default",
-      "taskListEnabled": true,
-      "mailboxEnabled": true,
-      "coordination": {
-        "autoAssignOnIdle": true,
-        "trainPatternsOnComplete": true,
-        "notifyLeadOnComplete": true,
-        "sharedMemoryNamespace": "agent-teams"
-      },
-      "hooks": {
-        "teammateIdle": {
-          "enabled": true,
-          "autoAssign": true,
-          "checkTaskList": true
-        },
-        "taskCompleted": {
-          "enabled": true,
-          "trainPatterns": true,
-          "notifyLead": true
-        }
-      }
     },
     "swarm": {
       "topology": "hierarchical-mesh",
@@ -441,6 +438,7 @@
       "scanOnEdit": true,
       "cveCheck": true,
       "threatModel": true
-    }
+    },
+    "agentTeamsReset": true
   }
 }

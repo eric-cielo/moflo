@@ -181,7 +181,7 @@ const startCommand: Command = {
 
       // Clean up lock file on exit
       const cleanup = () => {
-        releaseDaemonLock(projectRoot, process.pid, true);
+        releaseDaemonLock(projectRoot, process.pid);
       };
       process.on('exit', cleanup);
       attachSignalHandlers(() => { cleanup(); process.exit(0); }, ['SIGINT', 'SIGTERM']);

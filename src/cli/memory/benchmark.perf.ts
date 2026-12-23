@@ -1,7 +1,7 @@
 // ADR-049 perf-threshold suite. Run with `npm run bench` — this file is
 // .perf.ts so it sits outside the vitest test-include glob and doesn't
 // gate `npm test` (#956: hard thresholds were tripping under Windows
-// maxForks=2 fork CPU contention even though the code wasn't regressing).
+// fork CPU contention even though the code wasn't regressing).
 import { describe, it, expect, vi } from 'vitest';
 import { tmpdir } from 'node:os';
 import { MemoryGraph } from './memory-graph.js';
@@ -259,7 +259,7 @@ describe('ADR-049 Performance Benchmarks', () => {
     const scopes: Array<'project' | 'local' | 'user'> = ['project', 'local', 'user'];
     // Pin workingDir so existsSync walks a fixed path each call; without this
     // the function defaults to process.cwd() which is process-global and
-    // fights with parallel forks under maxForks=2 contention. Bound is a
+    // fights with parallel forks under contention. Bound is a
     // smoke-check threshold (~10x typical observed time), per
     // .claude/guidance/internal/testing-performance.md §1.
     const fixedDir = tmpdir();

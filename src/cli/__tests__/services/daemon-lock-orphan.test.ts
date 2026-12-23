@@ -6,8 +6,9 @@
  *     line is rooted at the test's project tempDir (consumer-install layout).
  *   - `reapSameProjectOrphans` SIGTERMs foreign-PID-same-project daemons,
  *     skipping the lock-holder and our own PID.
- *   - `acquireDaemonLock` reaps orphans pre-acquire (the second-spawn case
- *     where the lock got unlinked but the daemon stayed alive).
+ *   - `acquireDaemonLock` reaps orphans once it owns the lock (the second-spawn
+ *     case where the lock got unlinked but the daemon stayed alive), and never
+ *     when another live daemon owns it.
  *
  * Strategy: spawns a long-running node child as a "fake daemon" whose argv
  * matches the orphan matcher's expectations (`<projectRoot>/bin/cli.js`
@@ -21,7 +22,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync, realpathSync, symlinkSync } from 'fs';
+import { mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync, existsSync, realpathSync, symlinkSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { spawn, type ChildProcess } from 'child_process';
@@ -96,11 +97,12 @@ describe('daemon-lock orphan detection (#1150)', () => {
 
   /**
    * Spawn a fake daemon rooted at `<tempDir>/bin/cli.js`. Returns its PID
-   * once we've confirmed it's alive.
+   * once we've confirmed it's alive. `prelude` is extra code for it to run.
    */
-  function spawnFakeDaemon(): Promise<number> {
+  function spawnFakeDaemon(prelude = ''): Promise<number> {
     return new Promise((resolve, reject) => {
       const cliPath = join(tempDir, 'bin', 'cli.js');
+      writeFileSync(cliPath, prelude + FAKE_DAEMON_SCRIPT);
       // argv: [node, cliPath, 'daemon', 'start']. The matcher needs all of:
       //   - moflo or claude-flow somewhere in cmdline (cliPath includes 'moflo'? no — tempDir might not.
       //     Need to ensure 'moflo' is in cmdline. Add it as a tag arg.)
@@ -313,9 +315,51 @@ describe('daemon-lock orphan detection (#1150)', () => {
   });
 
   // ---------------------------------------------------------------------
-  // acquireDaemonLock pre-acquire reap
+  // acquireDaemonLock reap
   // ---------------------------------------------------------------------
-  describe('acquireDaemonLock pre-acquire reap', () => {
+  describe('acquireDaemonLock reap', () => {
+    const lockPid = () => JSON.parse(readFileSync(lockPath(tempDir), 'utf-8')).pid;
+    const writeLock = (pid: number) => writeFileSync(
+      lockPath(tempDir),
+      JSON.stringify({ pid, startedAt: Date.now(), label: 'moflo-daemon' }),
+    );
+
+    it('leaves other daemons alone when a live one holds the lock', async () => {
+      // The other PID is the holder's still-starting child: killing it and then
+      // backing off would leave no daemon at all.
+      const holder = await spawnFakeDaemon();
+      const starting = await spawnFakeDaemon();
+      writeLock(holder);
+
+      const result = acquireDaemonLock(tempDir, process.pid, { pidsHint: [holder, starting] });
+      expect(result).toEqual({ acquired: false, holder });
+      expect(await waitForDead(starting, 300)).toBe(false);
+    }, 15000);
+
+    it('backs off without reaping when the lock changes hands during the scan', async () => {
+      const winner = await spawnFakeDaemon();
+      const pidsHint = [winner];
+      pidsHint.filter = function (this: number[], ...args: any[]) {
+        writeLock(winner);
+        return (Array.prototype.filter as any).apply(this, args);
+      } as any;
+
+      expect(acquireDaemonLock(tempDir, process.pid, { pidsHint })).toEqual({ acquired: false, holder: winner });
+      expect(await waitForDead(winner, 300)).toBe(false);
+    }, 15000);
+
+    it('still holds the lock after reaping an orphan that deletes it on shutdown', async () => {
+      const orphan = await spawnFakeDaemon(`
+        process.on('SIGTERM', () => {
+          require('fs').rmSync(${JSON.stringify(lockPath(tempDir))}, { force: true });
+          process.exit(0);
+        });`);
+
+      const result = acquireDaemonLock(tempDir, process.pid, { pidsHint: [orphan] });
+      expect(result.acquired).toBe(true);
+      expect(lockPid()).toBe(process.pid);
+    }, 15000);
+
     it('reaps an orphan when the lock is absent (second-spawn case)', async () => {
       const pid = await spawnFakeDaemon();
       // Simulate the bug: a daemon is alive but the lock got unlinked.
