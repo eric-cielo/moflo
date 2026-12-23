@@ -67,12 +67,12 @@
   },
   "dependencies": {
     "@anush008/tokenizers": "^0.6.0",
-    "@modelcontextprotocol/sdk": "^1.32.2",
-    "js-yaml": "^5.5.1",
-    "lru-cache": "^11.5.4",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "js-yaml": "^5.6.1",
+    "lru-cache": "^11.6.6",
     "onnxruntime-node": "^1.27.0",
     "semver": "^7.8.6",
-    "tar": "^8.1.4",
+    "tar": "^8.1.12",
     "valibot": "^1.6.0"
   },
   "peerDependencies": {
@@ -88,24 +88,22 @@
     }
   },
   "overrides": {
-    "hono": ">=4.13.19",
-    "picomatch": ">=2.3.2",
-    "protobufjs": ">=7.5.5",
-    "adm-zip": ">=0.6.0",
-    "fast-uri": ">=4.2.3",
-    "ip-address": ">=10.7.4",
-    "cross-spawn": ">=7.1.2"
+    "hono": "^4.13.26",
+    "picomatch": "^4.0.7",
+    "adm-zip": "^0.6.0",
+    "ip-address": "^10.7.4",
+    "cross-spawn": "^7.1.2"
   },
   "devDependencies": {
-    "@types/node": "^24.19.4",
-    "@typescript-eslint/eslint-plugin": "^8.74.0",
-    "@typescript-eslint/parser": "^8.74.0",
-    "eslint": "^10.16.0",
-    "glob": "^15.0.2",
+    "@types/node": "^24.19.5",
+    "@typescript-eslint/eslint-plugin": "^8.77.0",
+    "@typescript-eslint/parser": "^8.77.0",
+    "eslint": "^10.17.0",
+    "glob": "^15.0.10",
     "moflo": "^4.13.10",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "typescript": "^6.0.3",
-    "vite": "^8.4.1",
+    "vite": "^8.4.5",
     "vitest": "^5.1.2"
   },
   "engines": {

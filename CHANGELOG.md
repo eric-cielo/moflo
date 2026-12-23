@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — hono updated
+
+- **`hono` is 4.13.28 here**, which fixes a low-severity advisory in its AWS Lambda adapter. moflo does not use
+  that adapter. Your project gets the fixed version on its next fresh install or `npm audit fix`.
+- **The MCP SDK, `js-yaml`, `lru-cache` and `tar`** are at their latest minor or patch versions.
+
 ### Changed — memory search is faster and finds more
 
 - **Searches no longer reread the whole database.** The vector index was built and saved, but no search used
