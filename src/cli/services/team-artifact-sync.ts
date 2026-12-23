@@ -84,10 +84,12 @@ import {
   type ReconcileRecord,
 } from './durable-reconcile.js';
 import {
+  mergedPayload,
   readDurableSnapshot,
   applyDurableActions,
   type DurablePayload,
 } from './durable-store-io.js';
+import { phraseList, statedPhrases, withPhrases } from '../memory/search-phrases.js';
 import { detectToolCallMarkup } from '../memory/tool-call-markup.js';
 import {
   TOMBSTONE_NAMESPACE,
@@ -261,7 +263,7 @@ function resolveSource(): string {
 }
 
 /** Parse the DB's JSON-encoded tags column back to the artifact's array form. */
-function parseTags(raw: string | null): string[] | undefined {
+export function parseTags(raw: string | null): string[] | undefined {
   if (raw == null) return undefined;
   try {
     const parsed = JSON.parse(raw);
@@ -270,6 +272,9 @@ function parseTags(raw: string | null): string[] | undefined {
     return undefined;
   }
 }
+
+const hasMarkup = ({ content = '', phrases = [] }: ReconcileRecord): boolean =>
+  [content, ...phrases].some((text) => detectToolCallMarkup(text) !== null);
 
 /** Who is exporting: the provenance this machine stamps on a line it authored. */
 type Exporter = Omit<TeamProvenance, 'sharedAt'>;
@@ -314,12 +319,14 @@ function importedProvenance(metadata: string | null, sharedAt: string): TeamProv
  */
 function entryFromPayload(payload: DurablePayload, exporter: Exporter): TeamArtifactEntry {
   const sharedAt = isoTime(payload.updatedAt);
+  const triggers = statedPhrases(payload.metadata);
   return {
     namespace: payload.namespace,
     key: payload.key,
     content: payload.content,
     type: payload.type,
     tags: parseTags(payload.tags),
+    ...(triggers ? { triggers } : {}),
     created_at: payload.createdAt,
     updated_at: payload.updatedAt,
     provenance: importedProvenance(payload.metadata, sharedAt) ?? { ...exporter, sharedAt },
@@ -341,6 +348,8 @@ function tombstoneFromRecord(record: ReconcileRecord, exporter: Exporter): TeamT
 
 /** Build the DB row an artifact line becomes. Embeddings are never carried. */
 function payloadFromLine(id: string, line: TeamArtifactEntry): DurablePayload {
+  const origin = { provenance: line.provenance, sharedFrom: 'team-artifact' };
+  const triggers = phraseList(line.triggers);
   return {
     id: createHash('sha1').update(id).digest('hex'),
     namespace: line.namespace,
@@ -349,7 +358,7 @@ function payloadFromLine(id: string, line: TeamArtifactEntry): DurablePayload {
     // An out-of-CHECK-set type would be silently dropped by INSERT OR IGNORE.
     type: coerceType(line.type),
     tags: line.tags ? JSON.stringify(line.tags) : null,
-    metadata: JSON.stringify({ provenance: line.provenance, sharedFrom: 'team-artifact' }),
+    metadata: JSON.stringify(triggers ? withPhrases(origin, triggers) : origin),
     ownerId: line.provenance?.author || null,
     // created_at/updated_at are INTEGER NOT NULL — never bind null. A line with
     // no created_at falls back to its edit time, never the import time: stamping
@@ -447,7 +456,7 @@ export function exportTeamArtifact(opts: {
   // a Map, so no copy is needed.
   let skippedCorrupt = 0;
   for (const [id, record] of records) {
-    if (typeof record.content !== 'string' || !detectToolCallMarkup(record.content)) continue;
+    if (typeof record.content !== 'string' || !hasMarkup(record)) continue;
     records.delete(id);
     payloads.delete(id);
     skippedCorrupt++;
@@ -459,8 +468,16 @@ export function exportTeamArtifact(opts: {
       lines.set(action.id, tombstoneFromRecord(action.record, exporter));
       continue;
     }
+    const present = lines.get(action.id);
+    if (action.op === 'phrases' && present && !isTombstoneLine(present)) {
+      // Named one by one to keep the key order every other line has (#1526).
+      const { namespace, key, content, type, tags, ...rest } = present;
+      const { phrases, updatedAt } = action.record;
+      lines.set(action.id, { namespace, key, content, type, tags, triggers: phrases, ...rest, updated_at: updatedAt });
+      continue;
+    }
     const payload = payloads.get(action.id);
-    if (payload) lines.set(action.id, entryFromPayload(payload, exporter));
+    if (payload) lines.set(action.id, entryFromPayload(mergedPayload(action, payload), exporter));
   }
 
   // Backfill the timestamp on lines this machine holds but that predate #1463.
@@ -574,7 +591,7 @@ export function importTeamArtifact(opts: { projectRoot?: string; artifactPath: s
     // #1467 — never write captured tool-call markup into the local store, even
     // when a teammate on an older moflo already shared it. Tombstones carry no
     // content and are always applied: a deletion must still propagate.
-    if (!isTombstoneLine(line) && detectToolCallMarkup(line.content)) {
+    if (!isTombstoneLine(line) && hasMarkup(record)) {
       report.skippedCorrupt++;
       continue;
     }

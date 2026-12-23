@@ -57,7 +57,7 @@ Before any web search, search the `research` namespace for prior cases on this q
 mcp__moflo__memory_search { query: "<bare keywords from the question>", namespace: "research" }
 ```
 
-A hit at similarity ≥ 0.80 is a prior case: read its recorded strategy (which hops/queries paid off, the prior confidence) and let it shape your plan. Also search `learnings` for project-specific gotchas on the topic.
+A hit whose text covers the same question is a prior case, whatever its score: read its recorded strategy (which hops/queries paid off, the prior confidence) and let it shape your plan. Also search `learnings` for project-specific gotchas on the topic.
 
 ## Step 1 — Plan
 

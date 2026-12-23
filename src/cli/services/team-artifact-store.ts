@@ -34,6 +34,7 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
+import { phraseList } from '../memory/search-phrases.js';
 import { createHash } from 'crypto';
 import { atomicWriteFileSync } from '../shared/utils/atomic-file-write.js';
 import {
@@ -75,6 +76,9 @@ export interface TeamArtifactEntry {
   content: string;
   type: string;
   tags?: string[];
+  /** Search phrases (#1574). Absent when nothing is known about them, so older entries keep
+   *  their bytes; an empty list says they were removed. */
+  triggers?: string[];
   /** Epoch-ms creation time (the `created_at` column is INTEGER NOT NULL). */
   created_at?: number;
   /**
@@ -126,6 +130,7 @@ export function lineToRecord(line: TeamArtifactLine): ReconcileRecord {
     key: line.key,
     updatedAt: typeof line.updated_at === 'number' ? line.updated_at : 0,
     content: line.content ?? '',
+    phrases: phraseList(line.triggers),
   };
 }
 

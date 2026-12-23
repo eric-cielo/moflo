@@ -120,7 +120,7 @@ Skip this and you'll either waste a session debugging code that isn't running, s
 
 ### FIRST ACTION ON EVERY PROMPT — AND EVERY TOPIC CHANGE: Search Memory
 
-Your first tool call MUST be `mcp__moflo__memory_search` — before any Glob/Grep/Read or read-like Bash (`cat`, `grep`, `node -e`). **Search again on every new subject, mid-prompt** — new symbol, area, subsystem, or sub-question. A long task is many searches, not one. Pick the namespace by question shape: `code-map` for "where is symbol X defined", `tests` for "what tests cover Y", `patterns` for "what's our pattern for Z", `guidance` for project rules, `learnings` for "did we hit this before". Pivot on the bare symbol/keyword (not a natural-language question), and trust similarity ≥ 0.80 as a confident hit. When the user says "remember this", call `mcp__moflo__memory_store` with namespace `learnings`.
+Your first tool call MUST be `mcp__moflo__memory_search` — before any Glob/Grep/Read or read-like Bash (`cat`, `grep`, `node -e`). **Search again on every new subject, mid-prompt** — new symbol, area, subsystem, or sub-question. A long task is many searches, not one. Pick the namespace by question shape: `code-map` for "where is symbol X defined", `tests` for "what tests cover Y", `patterns` for "what's our pattern for Z", `guidance` for project rules, `learnings` for "did we hit this before". Pivot on the bare symbol/keyword (not a natural-language question), and judge a hit by its text, not by a fixed score. When the user says "remember this", call `mcp__moflo__memory_store` with namespace `learnings`.
 
 ### Traverse chunks, don't bulk-retrieve
 

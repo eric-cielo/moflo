@@ -41,7 +41,7 @@ mcp__moflo__memory_search { query: "<bare keywords from the idea>", namespace: "
 mcp__moflo__memory_search { query: "<bare keywords from the idea>", namespace: "learnings" }
 ```
 
-Pivot the query on the bare symbol/keyword, not a natural-language sentence. Trust similarity ≥ 0.80 as a confident hit. If a hit shows the idea (or a chunk of it) already exists, surface that to the user in Step 1 — this may be "finish/extend X" rather than "build X from scratch."
+Pivot the query on the bare symbol/keyword, not a natural-language sentence. Judge a hit by its text, not by a fixed score. If a hit shows the idea (or a chunk of it) already exists, surface that to the user in Step 1 — this may be "finish/extend X" rather than "build X from scratch."
 
 ## Step 1 — Frame the idea
 

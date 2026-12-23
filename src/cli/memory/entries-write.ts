@@ -24,6 +24,8 @@ import { tryDaemonStore, tryDaemonDelete } from './daemon-write-client.js';
 import { EMBEDDING_MODEL_OPT_OUT, getBridgeEmbedder, isEphemeralNamespace, missingEmbeddingCountSql } from './bridge-embedder.js';
 import { toFloat32 } from './controllers/_shared.js';
 import { serialiseMetadata } from './bridge-entries.js';
+import { changesPhrases, keepPhrases } from './phrase-vectors.js';
+import { phrasesOf } from './search-phrases.js';
 import { logRoutingFault, writeVectorStatsCache } from './entries-shared.js';
 import { writeThroughDurable } from '../services/durable-sync.js';
 import { archiveDurableRow, isDurableNamespace } from '../services/durable-store-io.js';
@@ -82,15 +84,17 @@ export async function storeEntry(options: {
   // `</value>` would legitimately arrive. See the blind-spot note in
   // tool-call-markup.ts.
   if (!markupCheckDisabled()) {
-    const hit = detectToolCallMarkup(options.value);
-    if (hit) {
+    const texts = [options.value, ...phrasesOf(serialiseMetadata(options.metadata))];
+    for (const text of texts) {
+      const hit = detectToolCallMarkup(text);
+      if (!hit) continue;
       // Returned, not logged: every caller surfaces `error` in its own idiom
       // (the CLI prints it, MCP returns it), and a console.error here would
       // print the same refusal twice on the path users actually see.
       return {
         success: false,
         id: '',
-        error: toolCallMarkupError(hit, options.value, options.namespace ?? 'default', options.key),
+        error: toolCallMarkupError(hit, text, options.namespace ?? 'default', options.key),
       };
     }
   }
@@ -269,7 +273,7 @@ export async function storeEntry(options: {
       } finally {
         probe.free();
       }
-      if (existingRow && existingRow.content === value) {
+      if (existingRow && existingRow.content === value && !changesPhrases(db, namespace, key, serialiseMetadata(options.metadata))) {
         db.close();
         return {
           success: true,
@@ -303,7 +307,7 @@ export async function storeEntry(options: {
       embeddingDimensions,
       embeddingModel,
       tags.length > 0 ? JSON.stringify(tags) : null,
-      serialiseMetadata(options.metadata),
+      upsert ? keepPhrases(db, namespace, key, serialiseMetadata(options.metadata)) : serialiseMetadata(options.metadata),
       now,
       now,
       ttl ? now + (ttl * 1000) : null

@@ -411,7 +411,8 @@ describe('buildDistillPrompt', () => {
     expect(p).toContain('2. Beta lesson.');
     expect(p).toContain('mcp__moflo__memory_search');
     expect(p).toContain('mcp__moflo__memory_store');
-    expect(p).toContain('>= 0.80');
+    expect(p).toContain('not by their score');
+    expect(p).toContain('triggers: [');
     expect(p).toContain(DURABILITY_BAR);
   });
 

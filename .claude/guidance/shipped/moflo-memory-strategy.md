@@ -149,6 +149,30 @@ The retrieval-specific rules below only apply to docs you want surfaced via `mem
 
 ---
 
+## Search Phrases — Make One Entry Findable by Every Fact in It
+
+**Pass `triggers` to `memory_store` when an entry covers more than one fact, or when people will look for it in other words.** An entry has one embedding of its whole text, so a long entry matches no single question well. Each trigger is matched on its own, and the entry ranks by its best match and appears once.
+
+```
+mcp__moflo__memory_store {
+  namespace: "learnings",
+  key: "windows-daemon-start",
+  value: "Start the daemon through a shell on Windows, and keep ports below 49152 ...",
+  triggers: ["EACCES when the daemon opens its port on Windows", "spawn EINVAL after upgrading Node", "daemon exits at once, no log file"]
+}
+```
+
+| Situation | What to pass |
+|-----------|--------------|
+| New entry | Two to five symptoms, error texts or questions, one fact each |
+| One entry replaces several | The full wording of every entry it replaces, split into triggers of up to 1000 characters. Short summaries lose most of the searches those entries answered |
+| Correcting an entry's text | Leave `triggers` out. The present ones stay |
+| Changing the triggers | The complete new list. It replaces the old one, so read the present list with `memory_retrieve` first. `[]` removes them |
+
+**Tags do not affect search.** Put words an entry must be found by in its text or its triggers.
+
+---
+
 ## See Also
 
 - `.claude/guidance/moflo-memorydb-maintenance.md` — Database location, schema, purge/reindex procedures

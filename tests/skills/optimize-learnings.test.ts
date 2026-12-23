@@ -168,6 +168,11 @@ describe('optimize-learnings skill', () => {
       expect(body).not.toContain('**DELETE**');
     });
 
+    it('merges through the command that measures searches before and after', () => {
+      expect(body).toContain('flo memory curate --plan');
+      expect(body).toMatch(/wording as `triggers`/);
+    });
+
     it('says --apply archives RETIRE only, leaving COMPRESS and MERGE to an author', () => {
       expect(body).toMatch(/archives RETIRE and nothing else/i);
     });

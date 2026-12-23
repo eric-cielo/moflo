@@ -116,7 +116,7 @@ describe('divine skill', () => {
       expect(content).toMatch(/namespace:\s*"?research"?/);
       // Case-based learning: dedup before storing.
       expect(content.toLowerCase()).toContain('dedup');
-      expect(content).toContain('0.80');
+      expect(content).toContain('A hit whose text covers the same question');
     });
 
     it('degrades gracefully offline instead of crashing', () => {

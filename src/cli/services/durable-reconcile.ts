@@ -88,7 +88,12 @@ export interface ReconcileRecord {
   deletedAt?: number;
   /** The comparable payload. Absent on tombstones. */
   content?: string;
+  /** Its search phrases (#1574), compared with the content. Absent when the writer said nothing about them. */
+  phrases?: string[];
 }
+
+const samePhrases = (a: string[], b: string[]): boolean =>
+  a.length === b.length && a.every((phrase, i) => phrase === b[i]);
 
 /** True when a record represents a deletion rather than a live entry. */
 export function isTombstone(record: ReconcileRecord): boolean {
@@ -110,6 +115,8 @@ export type ReconcileOp =
   | 'insert'
   /** Live in both, source newer and different — overwrite the target. */
   | 'update'
+  /** Same text, and only the source says anything about phrases — add those alone. */
+  | 'phrases'
   /** Source tombstone beats a live target — tombstone/archive the target. */
   | 'delete'
   /** Live source beats a target tombstone — the entry was re-created. */
@@ -118,7 +125,10 @@ export type ReconcileOp =
 export interface ReconcileAction {
   id: string;
   op: ReconcileOp;
-  /** The SOURCE record the action carries. Applying means making the target match it. */
+  /**
+   * The SOURCE record the action carries. Applying means making the target match it.
+   * An update from a source that says nothing about phrases carries the target's.
+   */
   record: ReconcileRecord;
 }
 
@@ -194,8 +204,17 @@ export function planReconcile(
       continue;
     }
 
-    if (!srcDead && !dstDead && src.content === dst.content) {
+    const bothLive = !srcDead && !dstDead;
+    const sameText = bothLive && src.content === dst.content;
+    // A moflo that predates phrases drops them, so its silence never counts as a change.
+    if (sameText && (src.phrases === undefined || (dst.phrases && samePhrases(src.phrases, dst.phrases)))) {
       summary.unchanged++;
+      continue;
+    }
+    if (sameText && dst.phrases === undefined) {
+      // The target may be newer in everything else, so nothing else is taken over.
+      actions.push({ id, op: 'phrases', record: { ...src, updatedAt: Math.max(src.updatedAt, dst.updatedAt) } });
+      summary.updated++;
       continue;
     }
 
@@ -206,7 +225,10 @@ export function planReconcile(
     }
 
     const op: ReconcileOp = srcDead ? 'delete' : dstDead ? 'resurrect' : 'update';
-    actions.push({ id, op, record: src });
+    const record = bothLive
+      ? { ...src, phrases: src.phrases ?? dst.phrases }
+      : src;
+    actions.push({ id, op, record });
     if (op === 'delete') summary.deleted++;
     else if (op === 'resurrect') summary.resurrected++;
     else summary.updated++;

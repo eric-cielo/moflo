@@ -188,8 +188,7 @@ export interface DecidedEntry {
 export interface AuditPlanOptions {
   /**
    * Cosine similarity at or above which two entries are near-duplicates.
-   * Higher than the 0.80 the memory protocol treats as a confident *search*
-   * hit: retrieval wants topical neighbours, this wants restatements.
+   * High on purpose: retrieval wants topical neighbours, this wants restatements.
    */
   duplicateThreshold?: number;
   /** Minimum age (ms since last update) before an unused entry is nominated. */

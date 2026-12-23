@@ -33,6 +33,7 @@
 
 import { MEMORY_SCHEMA_V3 } from '../memory/schema.js';
 import type { SqlJsLikeDatabase } from '../memory/daemon-backend.js';
+import { PHRASES_MARK, statedPhrases, withPhrases } from '../memory/search-phrases.js';
 import {
   DURABLE_NAMESPACES,
   DURABLE_INSERT_OR_IGNORE_SQL,
@@ -110,7 +111,8 @@ const selectDurableSql = (placeholders: string, columns: string, byKey: boolean)
  * string allocation — so the side of a sync that only supplies records (the
  * TARGET, always) must not pay for them.
  */
-const RECORD_ONLY_COLUMNS = `key, namespace, content, updated_at, status`;
+const RECORD_ONLY_COLUMNS = `key, namespace, content, updated_at, status, ` +
+  `CASE WHEN instr(metadata, '${PHRASES_MARK}') > 0 THEN metadata END AS metadata`;
 
 export interface SnapshotOptions {
   /**
@@ -166,7 +168,7 @@ export function readDurableSnapshot(
         id,
         archived
           ? { namespace, key, updatedAt, deletedAt: updatedAt }
-          : { namespace, key, updatedAt, content: row.content == null ? '' : String(row.content) },
+          : { namespace, key, updatedAt, content: row.content == null ? '' : String(row.content), phrases: statedPhrases(row.metadata) },
       );
       if (!withPayloads) continue;
       payloads.set(id, {
@@ -196,6 +198,12 @@ export function readDurableSnapshot(
   return { records, payloads };
 }
 
+/** The source's row with what the merge kept of the target: see {@link ReconcileAction.record}. */
+export function mergedPayload({ record }: ReconcileAction, payload: DurablePayload): DurablePayload {
+  const keeps = record.phrases !== undefined && statedPhrases(payload.metadata) === undefined;
+  return keeps ? { ...payload, metadata: JSON.stringify(withPhrases(payload.metadata, record.phrases!)) } : payload;
+}
+
 /** What {@link applyDurableActions} actually wrote. Counts are rows affected, never inputs. */
 export interface ApplyReport {
   inserted: number;
@@ -213,9 +221,12 @@ export interface ApplyReport {
   skippedConflict: number;
 }
 
+// A source without a vector clears the target's, unless the text it describes stays.
 const UPDATE_ROW_SQL =
   `UPDATE memory_entries SET content = ?, type = ?, tags = ?, metadata = ?, ` +
-  `embedding = ?, embedding_model = ?, embedding_dimensions = ?, ` +
+  `embedding = COALESCE(?, CASE WHEN content = ? THEN embedding END), ` +
+  `embedding_model = COALESCE(?, CASE WHEN content = ? THEN embedding_model END), ` +
+  `embedding_dimensions = COALESCE(?, CASE WHEN content = ? THEN embedding_dimensions END), ` +
   `updated_at = ?, status = 'active' WHERE namespace = ? AND key = ?`;
 
 const ARCHIVE_DURABLE_ROW_SQL =
@@ -275,11 +286,24 @@ export function applyDurableActions(
           continue;
         }
 
-        const payload = payloads.get(action.id);
-        if (!payload) {
+        if (action.op === 'phrases') {
+          const { namespace, key, phrases = [], updatedAt } = action.record;
+          db.run(
+            `UPDATE memory_entries SET updated_at = ?, metadata = json_set(
+               CASE WHEN json_valid(metadata) AND json_type(metadata) = 'object' THEN metadata ELSE '{}' END, '$.triggers', json(?)
+             ) WHERE namespace = ? AND key = ?`,
+            [updatedAt, JSON.stringify(phrases), namespace, key],
+          );
+          if (db.getRowsModified() > 0) report.updated++;
+          continue;
+        }
+
+        const sourcePayload = payloads.get(action.id);
+        if (!sourcePayload) {
           report.skippedMissingPayload++;
           continue;
         }
+        const payload = mergedPayload(action, sourcePayload);
 
         if (action.op === 'insert') {
           insertStmt.bind([
@@ -314,8 +338,11 @@ export function applyDurableActions(
           payload.tags,
           payload.metadata,
           payload.embedding,
+          payload.content,
           payload.embeddingModel,
+          payload.content,
           payload.embeddingDimensions,
+          payload.content,
           payload.updatedAt,
           payload.namespace,
           payload.key,

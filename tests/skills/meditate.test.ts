@@ -83,8 +83,8 @@ describe('meditate skill', () => {
     it('dedups before storing (memory_search the learnings namespace)', () => {
       expect(content).toContain('mcp__moflo__memory_search');
       expect(content.toLowerCase()).toContain('dedup');
-      // The dedup threshold convention used across moflo skills.
-      expect(content).toContain('0.80');
+      // A fixed score misses the same fact in other words.
+      expect(content).toContain('Compare what they say, not their scores');
     });
 
     it('declares a store distinct from passive session-continuity digests', () => {

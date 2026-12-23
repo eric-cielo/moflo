@@ -14,6 +14,7 @@ import type { MCPTool } from './types.js';
 import { GateService } from '../services/spell-gate.js';
 import { BACKEND_LABEL } from '../memory/database-provider.js';
 import { preview, sourceIdOf } from '../memory/search-index.js';
+import { checkPhrases, parseObject, phraseList, withPhrases } from '../memory/search-phrases.js';
 
 // Legacy JSON store interface (for migration)
 interface LegacyMemoryEntry {
@@ -152,6 +153,8 @@ interface RetrievedEntry {
   // chunk metadata averages ~4x the size of non-chunk metadata, so echoing it
   // raw would double-bill the RAG traversal path this response is tuned for.
   metadata: Record<string, unknown> | null;
+  /** Search phrases; absent when the entry has none. */
+  triggers?: string[];
   found: boolean;
   backend: string;
 }
@@ -174,32 +177,13 @@ interface SearchHit {
   expanded?: ExpandedNeighbor[];
 }
 
-/**
- * Parse a raw `metadata` column into a plain object, or null.
- *
- * Total by contract: a malformed row yields null rather than throwing, so one
- * bad entry can never fail an otherwise-good read. Arrays are rejected too —
- * valid JSON, but not the record shape any caller here expects.
- */
-function parseMetadataObject(metadataJson: string | undefined): Record<string, unknown> | null {
-  if (!metadataJson) return null;
-  let meta: unknown;
-  try {
-    meta = JSON.parse(metadataJson);
-  } catch {
-    return null;
-  }
-  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return null;
-  return meta as Record<string, unknown>;
-}
-
 function parseNavigation(metadataJson: string | undefined, mode: 'full'): NavigationFull | null;
 function parseNavigation(metadataJson: string | undefined, mode: 'compact'): NavigationCompact | null;
 function parseNavigation(
   metadataJson: string | undefined,
   mode: 'full' | 'compact',
 ): NavigationFull | NavigationCompact | null {
-  const meta = parseMetadataObject(metadataJson);
+  const meta = parseObject(metadataJson);
   return mode === 'full' ? navigationFrom(meta, 'full') : navigationFrom(meta, 'compact');
 }
 
@@ -242,7 +226,9 @@ function shapeRetrievedEntry(entry: MemoryEntryWithMeta): RetrievedEntry {
   try { value = JSON.parse(entry.content); } catch { /* keep string */ }
   // Parse once and derive both projections — chunk metadata averages ~1.1KB,
   // and this is the per-hop cost of the RAG traversal path.
-  const meta = parseMetadataObject(entry.metadata);
+  const { triggers: stated, ...rest } = parseObject(entry.metadata) ?? {};
+  const meta = Object.keys(rest).length > 0 ? rest : null;
+  const triggers = phraseList(stated) ?? [];
   return {
     key: entry.key,
     namespace: entry.namespace,
@@ -254,7 +240,8 @@ function shapeRetrievedEntry(entry: MemoryEntryWithMeta): RetrievedEntry {
     hasEmbedding: entry.hasEmbedding,
     navigation: navigationFrom(meta, 'full'),
     // #1328: chunks project through `navigation` instead — see RetrievedEntry.
-    metadata: meta && meta.type !== 'chunk' && Object.keys(meta).length > 0 ? meta : null,
+    metadata: meta && meta.type !== 'chunk' ? meta : null,
+    ...(triggers.length > 0 ? { triggers } : {}),
     found: true,
     backend: BACKEND_LABEL,
   };
@@ -377,7 +364,7 @@ export async function ensureInitialized(): Promise<void> {
 export const memoryTools: MCPTool[] = [
   {
     name: 'memory_store',
-    description: 'Store a value in memory with vector embedding for semantic search (node:sqlite backend). Upserts by default — pass upsert:false to fail on duplicate keys. Optional `metadata` lets chunk-row producers set the navigation fields (parentDoc, prevChunk, nextChunk, siblings, …) that `memory_get_neighbors` reads.',
+    description: 'Store a value in memory with vector embedding for semantic search (node:sqlite backend). Upserts by default — pass upsert:false to fail on duplicate keys. Optional `metadata` lets chunk-row producers set the navigation fields (parentDoc, prevChunk, nextChunk, siblings, …) that `memory_get_neighbors` reads. Optional `triggers` are other wordings the entry should be found by.',
     category: 'memory',
     inputSchema: {
       type: 'object',
@@ -388,7 +375,12 @@ export const memoryTools: MCPTool[] = [
         tags: {
           type: 'array',
           items: { type: 'string' },
-          description: 'Optional tags for filtering',
+          description: 'Optional topic and source labels. Search does not use them',
+        },
+        triggers: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional search phrases: symptoms, error text and questions that should find this entry. Each is matched on its own and the entry ranks by its best match, so an entry covering several facts is still found by each. At most 64, up to 1000 characters each. Omit when updating to keep the present ones; [] removes them.',
         },
         ttl: { type: 'number', description: 'Time-to-live in seconds (optional)' },
         upsert: { type: 'boolean', description: 'If false, fail on duplicate keys instead of replacing (default: true)' },
@@ -409,7 +401,7 @@ export const memoryTools: MCPTool[] = [
       const value = typeof input.value === 'string' ? input.value : JSON.stringify(input.value);
       const tags = (input.tags as string[]) || [];
       const ttl = input.ttl as number | undefined;
-      const metadata = input.metadata as Record<string, unknown> | string | undefined;
+      let metadata = input.metadata as Record<string, unknown> | string | undefined;
       // #962: default upsert=true — silent UNIQUE-constraint failures on update
       // were dropping schedule cancels and similar updates on the floor.
       const upsert = input.upsert === false ? false : true;
@@ -419,6 +411,7 @@ export const memoryTools: MCPTool[] = [
       const startTime = performance.now();
 
       try {
+        if (input.triggers !== undefined) metadata = withPhrases(metadata, checkPhrases(input.triggers));
         const result = await storeEntry({
           key,
           value,

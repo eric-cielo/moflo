@@ -15,6 +15,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { execRows, searchCandidateCap } from './bridge-core.js';
 import type { SqlJsLikeDatabase } from './daemon-backend.js';
+import { phrasesOf } from './search-phrases.js';
 
 const K1 = 1.2;
 const B = 0.75;
@@ -96,6 +97,8 @@ interface Doc {
   stamp: string;
   vector: Float32Array | null;
   words: number;
+  /** Set on a search phrase: the entry it finds, and its text. */
+  phrase?: { of: string; text: string };
 }
 
 class NamespaceIndex {
@@ -103,10 +106,33 @@ class NamespaceIndex {
   position = new Map<string, number>();
   /** word → [position, count, position, count, …] */
   postings = new Map<string, number[]>();
+  /** In entries. Phrases are left out, so they change no score of an entry without them. */
   totalWords = 0;
+  /** Entry → the ids of its search phrases, which are matched like entries of their own. */
+  private phrases = new Map<string, string[]>();
+  private phraseCount = 0;
 
+  /** Everything a query is compared with: entries and their phrases. */
   get size(): number {
     return this.position.size;
+  }
+
+  hasPhrases(id: string): boolean {
+    return this.phrases.has(id);
+  }
+
+  get entryCount(): number {
+    return this.size - this.phraseCount;
+  }
+
+  addPhrases(entry: Omit<Doc, 'words'>, texts: string[]): void {
+    if (texts.length === 0) return;
+    const ids = texts.map((_, n) => `${entry.id}#${n}`);
+    texts.forEach((text, n) => {
+      this.add({ ...entry, id: ids[n], key: '', vector: null, phrase: { of: entry.id, text } }, text);
+    });
+    this.phrases.set(entry.id, ids);
+    this.phraseCount += ids.length;
   }
 
   add(doc: Omit<Doc, 'words'>, content: string): void {
@@ -116,7 +142,7 @@ class NamespaceIndex {
     for (const word of words) counts.set(word, (counts.get(word) ?? 0) + 1);
     const at = this.docs.push({ ...doc, words: words.length }) - 1;
     this.position.set(doc.id, at);
-    this.totalWords += words.length;
+    if (!doc.phrase) this.totalWords += words.length;
     for (const [word, count] of counts) {
       const list = this.postings.get(word);
       if (list) list.push(at, count);
@@ -127,9 +153,14 @@ class NamespaceIndex {
   remove(id: string): void {
     const at = this.position.get(id);
     if (at === undefined) return;
-    this.totalWords -= this.docs[at]!.words;
+    if (!this.docs[at]!.phrase) this.totalWords -= this.docs[at]!.words;
     this.docs[at] = null;
     this.position.delete(id);
+    const phrases = this.phrases.get(id);
+    if (!phrases) return;
+    this.phrases.delete(id);
+    this.phraseCount -= phrases.length;
+    for (const phrase of phrases) this.remove(phrase);
   }
 
   /**
@@ -247,7 +278,8 @@ class SourceWords extends NamespaceIndex {
  */
 function matchWords(indexes: NamespaceIndex[], query: { whole: string[]; parts: string[] }, floor: number): Float64Array[] {
   const found = indexes.map((index) => new Float64Array(index.docs.length));
-  const total = indexes.reduce((sum, index) => sum + index.size, 0);
+  // Rarity counts entries, not phrases: a word in all of one entry's phrases is still rare.
+  const total = indexes.reduce((sum, index) => sum + index.entryCount, 0);
   if (total === 0) return found;
   const averageWords = Math.max(1, indexes.reduce((sum, index) => sum + index.totalWords, 0) / total);
   const words = [...new Set([...query.whole, ...query.parts])].filter((word) => !STOPWORDS.has(word));
@@ -256,7 +288,15 @@ function matchWords(indexes: NamespaceIndex[], query: { whole: string[]; parts: 
     const lists = indexes.map((index) => index.occurrences(word));
     let inDocs = 0;
     lists.forEach((list, s) => {
-      for (let i = 0; i < list.length; i += 2) if (indexes[s].docs[list[i]]) inDocs++;
+      const withPhrases = new Set<string>();
+      for (let i = 0; i < list.length; i += 2) {
+        const doc = indexes[s].docs[list[i]];
+        const entry = doc?.phrase?.of ?? doc?.id;
+        if (entry === undefined) continue;
+        if (indexes[s].hasPhrases(entry)) withPhrases.add(entry);
+        else inDocs++;
+      }
+      inDocs += withPhrases.size;
     });
     // A name nobody wrote in one piece says nothing against entries with its parts.
     if (inDocs === 0 && query.parts.length > 0 && !query.parts.includes(word)) continue;
@@ -346,7 +386,7 @@ export class MemorySearchIndex {
   private refreshNamespace(db: SqlJsLikeDatabase, name: string): number {
     // Newest first, so the newest entries are the ones kept past the cap.
     const current = execRows(db, `
-      SELECT id, updated_at, octet_length(content) AS c, octet_length(embedding) AS e
+      SELECT id, updated_at, octet_length(content) AS c, octet_length(embedding) AS e, octet_length(metadata) AS m
       FROM memory_entries
       WHERE status = 'active' AND namespace = ?
       ORDER BY created_at DESC
@@ -356,8 +396,8 @@ export class MemorySearchIndex {
     if (index.mostlyDead) index = new NamespaceIndex();
     this.namespaces.set(name, index);
 
-    const stamps = new Map(current.map((r) => [String(r.id), `${r.updated_at}|${r.c}|${r.e}`]));
-    for (const id of [...index.position.keys()]) if (!stamps.has(id)) index.remove(id);
+    const stamps = new Map(current.map((r) => [String(r.id), `${r.updated_at}|${r.c}|${r.e}|${r.m}`]));
+    for (const doc of [...index.docs]) if (doc && !doc.phrase && !stamps.has(doc.id)) index.remove(doc.id);
     const changed = [...stamps].filter(([id, stamp]) => {
       const at = index.position.get(id);
       return at === undefined || index.docs[at]!.stamp !== stamp;
@@ -365,19 +405,21 @@ export class MemorySearchIndex {
     for (let i = 0; i < changed.length; i += FETCH_CHUNK) {
       const chunk = changed.slice(i, i + FETCH_CHUNK).map(([id]) => id);
       const rows = execRows(db, `
-        SELECT id, key, content, embedding, created_at FROM memory_entries
+        SELECT id, key, content, embedding, metadata, created_at FROM memory_entries
         WHERE id IN (${chunk.map(() => '?').join(',')})
       `, chunk);
       for (const row of rows) {
         const id = String(row.id);
-        index.add({
+        const doc = {
           id,
           // Fallback id-prefix when the key is missing (#845).
           key: row.key ? String(row.key) : id.substring(0, 15),
           createdAt: Number(row.created_at) || 0,
           stamp: stamps.get(id)!,
           vector: toUnitVector(row.embedding),
-        }, String(row.content ?? ''));
+        };
+        index.add(doc, String(row.content ?? ''));
+        index.addPhrases(doc, phrasesOf(row.metadata));
       }
     }
     return changed.length;
@@ -385,8 +427,26 @@ export class MemorySearchIndex {
 
   /** How many entries a search of `namespace` compares. */
   count(namespace: string): number {
-    if (namespace !== 'all') return this.namespaces.get(namespace)?.size ?? 0;
-    return [...this.namespaces.values()].reduce((sum, index) => sum + index.size, 0);
+    if (namespace !== 'all') return this.namespaces.get(namespace)?.entryCount ?? 0;
+    return [...this.namespaces.values()].reduce((sum, index) => sum + index.entryCount, 0);
+  }
+
+  private phraseDocs(namespace: string): Doc[] {
+    const indexes = namespace === 'all' ? [...this.namespaces.values()] : [this.namespaces.get(namespace)];
+    return indexes.flatMap((index) => (index?.docs ?? []).filter((doc): doc is Doc => !!doc?.phrase));
+  }
+
+  phrasesWithoutVector(namespace: string): string[] {
+    return [...new Set(this.phraseDocs(namespace).filter((doc) => !doc.vector).map((doc) => doc.phrase!.text))];
+  }
+
+  /** Phrase → its embedding, as stored. */
+  setPhraseVectors(vectors: Map<string, string>): void {
+    if (vectors.size === 0) return;
+    for (const doc of this.phraseDocs('all')) {
+      const json = vectors.get(doc.phrase!.text);
+      if (json) doc.vector = toUnitVector(json);
+    }
   }
 
   /** Entries at or above `threshold`, best first. Call {@link refresh} before it. */
@@ -408,10 +468,12 @@ export class MemorySearchIndex {
 
     const hits: Array<IndexHit & { createdAt: number }> = [];
     scope.forEach(([name, index], s) => {
+      /** Entries with phrases, each once, by its best match. */
+      const best = new Map<string, IndexHit & { createdAt: number }>();
       index.docs.forEach((doc, at) => {
         if (!doc) return;
         let keyword = named[s][at];
-        const sourceAt = inSource && name === CODE_NAMESPACE ? this.source!.position.get(doc.key) : undefined;
+        const sourceAt = inSource && name === CODE_NAMESPACE && !doc.phrase ? this.source!.position.get(doc.key) : undefined;
         // A file is judged by its names and its code alike.
         if (sourceAt !== undefined) keyword = (keyword + inSource![sourceAt]) / 2;
         let semantic = 0;
@@ -422,8 +484,13 @@ export class MemorySearchIndex {
         // query is still found. Matching words close the rest of the gap to 1.
         const base = 0.7 * semantic;
         const score = vector ? base + (1 - base) * keyword : keyword;
-        if (score >= threshold) hits.push({ id: doc.id, key: doc.key, namespace: name, score, semantic, keyword, createdAt: doc.createdAt });
+        if (score < threshold) return;
+        const entry = doc.phrase ? index.docs[index.position.get(doc.phrase.of)!]! : doc;
+        const hit = { id: entry.id, key: entry.key, namespace: name, score, semantic, keyword, createdAt: entry.createdAt };
+        if (!index.hasPhrases(entry.id)) hits.push(hit);
+        else if (score > (best.get(entry.id)?.score ?? -Infinity)) best.set(entry.id, hit);
       });
+      hits.push(...best.values());
     });
     hits.sort((a, b) => b.score - a.score || b.createdAt - a.createdAt);
     return hits.slice(0, limit).map(({ createdAt: _createdAt, ...hit }) => hit);
