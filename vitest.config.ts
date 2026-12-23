@@ -155,6 +155,9 @@ export const isolationTests = [
   'tests/bin/launcher-visibility.test.ts',
   'tests/bin/prompt-hook-restart-notice.test.ts',
   'tests/system/launcher-version-skew-upgrade-boundary.test.ts',
+  // Starts a real daemon on purpose, which no-leaked-daemons.test.ts would count
+  // as a leak if the two overlapped.
+  'tests/system/daemon-start-lock-handoff.test.ts',
 ];
 
 export default defineConfig({

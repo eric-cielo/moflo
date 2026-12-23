@@ -713,6 +713,15 @@ function dumpFullCrudOutput(label, res) {
   log(`--- end ${label} ---`);
 }
 
+function dumpDaemonState(consumerDir) {
+  for (const name of ['daemon.log', 'daemon.lock']) {
+    let text;
+    try { text = readFileSync(join(consumerDir, '.moflo', name), 'utf8').slice(-4000); }
+    catch (err) { text = `unreadable: ${err.message}`; }
+    log(`--- .moflo/${name} ---\n${text || '(empty)'}`);
+  }
+}
+
 export function memoryCrud(consumerDir) {
   section('Memory CRUD round-trip');
 
@@ -822,6 +831,7 @@ export async function crossProcessNoClobber(consumerDir) {
     if (startRes.code !== 0) {
       record('cross-process-no-clobber:daemon-start', 'fail',
         `flo daemon start exit ${startRes.code}: ${(startRes.stderr || startRes.stdout).trim().slice(0, 200)}`);
+      dumpDaemonState(consumerDir);
       return;
     }
 
@@ -830,6 +840,7 @@ export async function crossProcessNoClobber(consumerDir) {
     if (!ready) {
       record('cross-process-no-clobber:daemon-start', 'fail',
         `daemon did not become reachable at 127.0.0.1:${port} within 15s`);
+      dumpDaemonState(consumerDir);
       return;
     }
     record('cross-process-no-clobber:daemon-start', 'pass', `daemon reachable on 127.0.0.1:${port}`);
