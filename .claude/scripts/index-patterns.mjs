@@ -1,19 +1,13 @@
 #!/usr/bin/env node
 /**
- * Index code patterns into claude-flow memory under the `patterns` namespace
+ * Index the patterns a project already follows into the `patterns` namespace.
  *
- * Extracts per-file patterns (not just aggregate summaries like pretrain):
- *   - Service/controller/repository class patterns
- *   - API route definitions and middleware usage
- *   - Error handling strategies per file
- *   - Export conventions per module
- *   - Configuration patterns
+ *   pattern:helper:{path}#{name} — a function or class several files share
+ *   pattern:together:{path}      — files that usually change with this one
  *
- * Chunk types:
- *   pattern:file:{path}     — Per-file pattern summary
- *   pattern:service:{name}  — Service class patterns
- *   pattern:route:{path}    — API route patterns
- *   pattern:error:{path}    — Error handling patterns per file
+ * See lib/code-patterns.mjs for how they are found. Patterns that you or Claude
+ * saved live in the same namespace and are never touched: this script removes
+ * only the kinds of entry that moflo generates.
  *
  * Usage:
  *   node node_modules/moflo/bin/index-patterns.mjs             # Incremental
@@ -24,19 +18,28 @@
  */
 
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs';
-import { resolve, dirname, relative } from 'path';
-import { fileURLToPath } from 'url';
+import { resolve, dirname } from 'path';
 import { resolveMofloBin } from './lib/resolve-bin.mjs';
 import { memoryDbPath, MOFLO_DIR, findProjectRoot } from './lib/moflo-paths.mjs';
 import { openBackend } from './lib/get-backend.mjs';
-import { applyIncrementalChunks, computeContentListHash } from './lib/incremental-write.mjs';
+import { applyIncrementalChunks, schemeTaggedContentHash } from './lib/incremental-write.mjs';
 import { createProcessManager } from './lib/process-manager.mjs';
 import { listScopedSourceFiles } from './lib/source-scope.mjs';
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
+import { findHelpers, findCompanions, readHistory, currentCommit } from './lib/code-patterns.mjs';
 
 const projectRoot = findProjectRoot();
 const NAMESPACE = 'patterns';
+/** Bump when the entries change shape, so an upgrade rebuilds them once. */
+const SCHEME_VERSION = 2;
+/**
+ * Marks the entries moflo generates, which are the only ones this script may
+ * delete: its own, and what older versions and `hooks pretrain` left behind.
+ * Go by tag as well as key, because people pick keys like `pattern:helper:retry`.
+ */
+const GENERATED_TAG = /"(?:generated|file-pattern|class-pattern|route-pattern|pretrain)"/;
+const GENERATED_KEY = /^pattern[:-]/;
+/** The same, minus what comes from git history. */
+const GENERATED_KEY_EXCEPT_HISTORY = /^pattern(?!:together:)[:-]/;
 const DB_PATH = memoryDbPath(projectRoot);
 const HASH_CACHE_PATH = resolve(projectRoot, MOFLO_DIR, 'patterns-hash.txt');
 
@@ -110,132 +113,12 @@ function countNamespace(db) {
 // ---------------------------------------------------------------------------
 
 /**
- * Absolute paths of in-scope source files (#1497). Shares code-map's scope —
- * `code_map.directories` minus `code_map.exclude`, never gitignored, never a
- * test file — so a raw repo walk can no longer pull in build output such as
- * `cdk.out/asset.<hash>/index.mjs` or re-index what the tests namespace owns.
+ * In-scope source files (#1497), repo-relative with forward slashes. Shares
+ * code-map's scope: `code_map.directories` minus `code_map.exclude`, never
+ * gitignored, never a test file.
  */
 function collectSourceFiles() {
-  return listScopedSourceFiles(projectRoot, { extensions: SOURCE_EXTENSIONS })
-    .map(rel => resolve(projectRoot, rel));
-}
-
-// ---------------------------------------------------------------------------
-// Pattern extraction — per-file
-// ---------------------------------------------------------------------------
-
-function extractFilePatterns(filePath, content) {
-  const lines = content.split('\n');
-  const relPath = relative(projectRoot, filePath);
-  const patterns = [];
-  const tags = [];
-
-  // Collect metrics
-  const imports = [];
-  const exports = [];
-  const classes = [];
-  const functions = [];
-  const routes = [];
-  const errorHandling = [];
-  const interfaces = [];
-
-  for (const line of lines) {
-    const t = line.trim();
-
-    // Imports
-    const impMatch = t.match(/^import\s+.*?from\s+['"]([^'"]+)['"]/);
-    if (impMatch) imports.push(impMatch[1]);
-
-    // Exports
-    if (/^export\s+default\b/.test(t)) exports.push('default');
-    const namedExp = t.match(/^export\s+(?:const|function|class|interface|type|enum)\s+(\w+)/);
-    if (namedExp) exports.push(namedExp[1]);
-
-    // Classes
-    const classMatch = t.match(/^(?:export\s+)?(?:abstract\s+)?class\s+(\w+)/);
-    if (classMatch) {
-      classes.push(classMatch[1]);
-      if (/Service\b/.test(classMatch[1])) tags.push('service');
-      if (/Controller\b/.test(classMatch[1])) tags.push('controller');
-      if (/Repository\b/.test(classMatch[1])) tags.push('repository');
-      if (/Provider\b/.test(classMatch[1])) tags.push('provider');
-    }
-
-    // Functions
-    const fnMatch = t.match(/^(?:export\s+)?(?:async\s+)?function\s+(\w+)/);
-    if (fnMatch) functions.push(fnMatch[1]);
-    const arrowMatch = t.match(/^(?:export\s+)?const\s+(\w+)\s*=\s*(?:async\s+)?\(/);
-    if (arrowMatch) functions.push(arrowMatch[1]);
-
-    // Interfaces/types
-    const ifaceMatch = t.match(/^(?:export\s+)?(?:interface|type)\s+(\w+)/);
-    if (ifaceMatch) interfaces.push(ifaceMatch[1]);
-
-    // Routes
-    const routeMatch = t.match(/\.(get|post|put|patch|delete)\s*\(\s*['"]([^'"]*)['"]/i);
-    if (routeMatch) routes.push(`${routeMatch[1].toUpperCase()} ${routeMatch[2]}`);
-    if (/@(Get|Post|Put|Delete|Patch)\s*\(/.test(t)) {
-      const dec = t.match(/@(\w+)\s*\(\s*['"]([^'"]*)['"]/);
-      if (dec) routes.push(`${dec[1].toUpperCase()} ${dec[2]}`);
-    }
-
-    // Error handling
-    if (/\bcatch\s*\(/.test(t)) errorHandling.push('try-catch');
-    if (/\.catch\(/.test(t)) errorHandling.push('promise-catch');
-    if (/throw\s+new\s+(\w+)/.test(t)) {
-      const err = t.match(/throw\s+new\s+(\w+)/);
-      if (err) errorHandling.push(`throws:${err[1]}`);
-    }
-  }
-
-  // Only create entries for files with meaningful patterns
-  if (classes.length === 0 && functions.length < 2 && routes.length === 0 && interfaces.length < 2) {
-    return [];
-  }
-
-  // Build human-readable pattern summary for this file
-  const parts = [];
-  if (classes.length > 0) parts.push(`Classes: ${classes.join(', ')}`);
-  if (functions.length > 0) parts.push(`Functions: ${functions.slice(0, 10).join(', ')}${functions.length > 10 ? ` (+${functions.length - 10} more)` : ''}`);
-  if (interfaces.length > 0) parts.push(`Types: ${interfaces.slice(0, 8).join(', ')}${interfaces.length > 8 ? ` (+${interfaces.length - 8} more)` : ''}`);
-  if (routes.length > 0) parts.push(`Routes: ${routes.join(', ')}`);
-  if (exports.length > 0) parts.push(`Exports: ${exports.slice(0, 8).join(', ')}${exports.length > 8 ? ` (+${exports.length - 8} more)` : ''}`);
-  if (errorHandling.length > 0) {
-    const unique = [...new Set(errorHandling)];
-    parts.push(`Error handling: ${unique.join(', ')}`);
-  }
-
-  const summary = `# ${relPath}\n${parts.join('\n')}`;
-
-  // File-level pattern entry
-  patterns.push({
-    key: `pattern:file:${relPath}`,
-    content: summary,
-    tags: ['file-pattern', ...tags],
-  });
-
-  // Service/controller entries get their own chunk for better search
-  for (const cls of classes) {
-    if (/Service|Controller|Repository|Provider|Handler|Manager/.test(cls)) {
-      const clsMethods = functions.filter(f => f !== cls); // rough heuristic
-      patterns.push({
-        key: `pattern:class:${cls}`,
-        content: `# ${cls} (${relPath})\nType: ${tags.filter(t => ['service', 'controller', 'repository', 'provider'].includes(t)).join(', ') || 'class'}\nMethods: ${clsMethods.slice(0, 15).join(', ') || 'none detected'}`,
-        tags: ['class-pattern', ...tags],
-      });
-    }
-  }
-
-  // Route entries
-  if (routes.length > 0) {
-    patterns.push({
-      key: `pattern:routes:${relPath}`,
-      content: `# Routes in ${relPath}\n${routes.join('\n')}`,
-      tags: ['route-pattern', 'api'],
-    });
-  }
-
-  return patterns;
+  return listScopedSourceFiles(projectRoot, { extensions: SOURCE_EXTENSIONS });
 }
 
 // ---------------------------------------------------------------------------
@@ -258,16 +141,12 @@ async function main() {
   // Collect files
   const files = collectSourceFiles();
   log(`Found ${files.length} source files`);
-
-  if (files.length === 0) {
-    log('No source files found');
-    return;
-  }
+  if (files.length === 0 && !existsSync(DB_PATH)) return;
 
   // Hash check for incremental — content-based (#746). Spurious mtime drift
   // from git checkout / npm install / IDE save-on-focus no longer forces a
   // re-extract; only real content edits invalidate the cache.
-  const currentHash = computeContentListHash(files);
+  const currentHash = `${schemeTaggedContentHash(files.map((f) => resolve(projectRoot, f)), SCHEME_VERSION)}:${currentCommit(projectRoot)}`;
 
   if (!force && existsSync(HASH_CACHE_PATH)) {
     const cached = readFileSync(HASH_CACHE_PATH, 'utf-8').trim();
@@ -277,29 +156,30 @@ async function main() {
     }
   }
 
-  // Extract patterns from all files
-  const allPatterns = [];
-  let filesWithPatterns = 0;
-
-  for (const filePath of files) {
-    let content;
-    try { content = readFileSync(filePath, 'utf-8'); } catch { continue; }
-    const patterns = extractFilePatterns(filePath, content);
-    if (patterns.length > 0) {
-      filesWithPatterns++;
-      allPatterns.push(...patterns);
-    }
-    debug(`${relative(projectRoot, filePath)}: ${patterns.length} patterns`);
+  const sources = new Map();
+  for (const file of files) {
+    try { sources.set(file, readFileSync(resolve(projectRoot, file), 'utf-8')); } catch { /* deleted meanwhile */ }
   }
-
-  log(`Extracted ${allPatterns.length} pattern chunks from ${filesWithPatterns} files`);
+  const helpers = findHelpers(sources);
+  const history = readHistory(projectRoot);
+  if (!history) log('Could not read git history, so files that change together keep their last known entries');
+  const companions = history
+    ? findCompanions([...sources.keys()], history, (file) => existsSync(resolve(projectRoot, file)))
+    : [];
+  for (const helper of helpers) debug(`helper ${helper.name} (${helper.users} files)`);
+  for (const entry of companions) debug(`${entry.file} -> ${entry.companions.join(', ')}`);
+  const entries = [...helpers, ...companions];
+  log(`Found ${helpers.length} shared helpers and ${companions.length} files with usual companions`);
 
   // Write to database — content-aware diff so unchanged rows keep their
   // embeddings (#745). Wipe-and-rebuild used to null every row's embedding
   // and force build-embeddings to re-vectorise the whole namespace each
   // session.
   const db = await getDb();
-  const counts = applyIncrementalChunks(db, NAMESPACE, allPatterns);
+  const counts = applyIncrementalChunks(db, NAMESPACE, entries, {
+    keyPattern: history ? GENERATED_KEY : GENERATED_KEY_EXCEPT_HISTORY,
+    tagPattern: GENERATED_TAG,
+  });
 
   if (counts.inserted + counts.updated + counts.removed > 0) {
     saveDb(db);
@@ -341,7 +221,7 @@ async function main() {
   } catch { /* ignore */ }
 
   const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
-  log(`Done in ${elapsed}s — ${allPatterns.length} pattern chunks written`);
+  log(`Done in ${elapsed}s — ${entries.length} patterns`);
 }
 
 main().catch(err => {

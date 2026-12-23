@@ -161,7 +161,7 @@ export function createProcessManager(root) {
 
       try {
         // Redirect background process output to log file instead of /dev/null
-        // This ensures errors from background indexers/pretrain are captured
+        // This ensures errors from background indexers are captured
         let stdio = 'ignore';
         try {
           const logsDir = resolve(projectRoot, '.moflo', 'logs');

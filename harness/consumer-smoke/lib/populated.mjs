@@ -386,13 +386,13 @@ function runLauncher(consumerDir, { env, label = 'populated:launcher-exit' } = {
     throw new Error('launcher exited non-zero');
   }
   // Stop background tasks before any DB inspection. With `auto_index`
-  // disabled in moflo.yaml the indexer steps skip-spawn, but pretrain /
+  // disabled in moflo.yaml the indexer steps skip-spawn, but
   // build-embeddings / hnsw-rebuild still run sequentially after them and
   // write to `.moflo/moflo.db`; if those land between assertion captures
   // the byte-stability checks flap.
   //
   // `quiesceLauncherBackground` kills entries in background-pids.json
-  // (indexer/pretrain/etc.) but NOT the daemon — the launcher spawns
+  // (indexer/etc.) but NOT the daemon — the launcher spawns
   // the daemon via `fireAndForget` which doesn't register it there.
   // The daemon holds an open `node:sqlite` connection to moflo.db with
   // pending WAL pages; `inspectPostStateDb`'s `readFileSync` would then
@@ -502,9 +502,7 @@ const preambleRes = db.exec("SELECT COUNT(*) FROM memory_entries WHERE key LIKE 
 if (preambleRes[0]) out.epic1053.preambleChunkCount = preambleRes[0].values[0][0];
 // #1067: derived-namespace cherry-pick leak detection — count ONLY rows
 // whose ids carry the legacy seed prefix (\`populated-\${ns}-\${i}\`). The
-// launcher's pretrain pipeline legitimately writes its OWN pattern-* keys
-// into the patterns namespace post-upgrade (independent of auto_index),
-// so a raw "patterns is non-empty" check was unsound. Cherry-pick leaks
+// indexers legitimately write their own rows after an upgrade, so a raw "patterns is non-empty" check was unsound. Cherry-pick leaks
 // would surface as ids that match the seed pattern AND landed in
 // .moflo/moflo.db.
 const seedLeakRes = db.exec("SELECT substr(id, 11, instr(substr(id, 11), '-') - 1) AS ns, COUNT(*) FROM memory_entries WHERE id LIKE 'populated-%' AND namespace IN ('guidance','patterns','code-map','tests') GROUP BY ns");
@@ -582,17 +580,9 @@ function assertDurableRowsPreserved(snapshot, expectedRows) {
 function assertDerivedRowsRegenerable(snapshot) {
   // #851 contract: derived namespaces (guidance, patterns, code-map, tests)
   // do NOT survive cherry-pick — they regenerate from indexers. moflo.yaml's
-  // auto_index gate skip-spawns the four script-based indexers, but the
-  // launcher's pretrain pipeline (NOT covered by auto_index) writes its own
-  // `pattern-*` keys into the patterns namespace based on the consumer's
-  // actual code surface. Those rows are legitimate post-upgrade output, not
-  // a cherry-pick leak.
-  //
-  // Pre-#1067 this asserted "namespace count == 0" and was masked by a sql.js-
-  // probe bug that left the seed DB empty: cherry-pick had nothing to copy,
-  // pretrain wrote zero rows on an empty corpus, and the assertion saw 0.
-  // Once the probe was fixed, pretrain produced its real output and the
-  // assertion fired a false positive. Re-scope: assert ONLY that rows with
+  // auto_index gate skip-spawns the script-based indexers, but rows they do
+  // write are legitimate post-upgrade output, not a cherry-pick leak, so
+  // "namespace count == 0" is too strict (#1067). Assert ONLY that rows with
   // the legacy seed-key prefix (`populated-${ns}-${i}`) did NOT land in the
   // post-state DB. Those would be the actual cherry-pick leak signal.
   const DERIVED_NAMESPACES = ['guidance', 'patterns', 'code-map', 'tests'];
@@ -947,9 +937,9 @@ try {
   const launcherResult = runNode(launcher, [], { cwd: consumerDir, timeout: 60_000 });
   recordExit('populated:clobber-launcher', launcherResult);
 
-  // Quiesce the launcher's fire-and-forget daemon/indexer/pretrain tasks
+  // Quiesce the launcher's fire-and-forget daemon/indexer tasks
   // before inspecting `.moflo/moflo.db`. `flo daemon stop` only kills the
-  // daemon process; the index-all chain (pretrain → build-embeddings →
+  // daemon process; the index-all chain (build-embeddings →
   // hnsw-rebuild) is a separate process tree, so we also kill everything in
   // `.moflo/background-pids.json`. This is best-effort — the assertion below
   // reads LOGICAL content, not raw bytes, so a straggler indexer that rewrites

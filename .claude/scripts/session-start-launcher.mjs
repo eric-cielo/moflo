@@ -1339,7 +1339,7 @@ try {
 
         // Sync lib/ subdirectory (process-manager.mjs, registry-cleanup.cjs, etc.)
         // hooks.mjs imports ./lib/process-manager.mjs — without this, session-start
-        // silently fails and the daemon, indexer, and pretrain never run.
+        // silently fails and the daemon and indexer never run.
         const libSrcDir = resolve(binDir, 'lib');
         const libDestDir = resolve(scriptsDir, 'lib');
         if (existsSync(libSrcDir)) {
@@ -2882,14 +2882,14 @@ try {
 if (mutationCount > 0) {
   try {
     process.stdout.write(
-      'moflo: starting background tasks (daemon, indexer, pretrain — CPU may briefly spike)\n',
+      'moflo: starting background tasks (daemon, indexer — CPU may briefly spike)\n',
     );
   } catch { /* non-fatal */ }
 }
 
 // ── 4. Spawn background tasks ───────────────────────────────────────────────
 
-// hooks.mjs session-start (daemon, indexer, pretrain, HNSW, neural patterns).
+// hooks.mjs session-start (daemon, indexer, HNSW, neural patterns).
 // Bin-first ordering via resolveMofloBin — prefers the npm-package copy over
 // the `.claude/scripts/` mirror (#866). The mirror is a derived sync that
 // races the launcher's section-3 file copies during the very upgrade session;

@@ -58,7 +58,7 @@ CREATE TABLE memory_entries (
 |-----------|-----------|--------------|---------|
 | `code-map` | `generate-code-map.mjs` | `file:{path}`, `dir:{path}`, `type-index:{n}` | Codebase navigation |
 | `guidance` | `index-guidance.mjs` | `chunk-guidance-*` | Governance docs, shipped guidance |
-| `patterns` | `index-patterns.mjs` | `pattern:file:{path}`, `pattern:service:{name}`, `pattern:route:{path}`, `pattern:error:{path}` | Per-file code patterns |
+| `patterns` | `index-patterns.mjs` | `pattern:helper:{path}#{name}`, `pattern:together:{path}` | Shared helpers, and files that change together. Entries with any other key were saved by you or Claude, and reindexing keeps them |
 | `tests` | `index-tests.mjs` | test-related keys | Test structure and patterns |
 
 ## MCP Tools
@@ -74,7 +74,7 @@ CREATE TABLE memory_entries (
 ## Reindex Commands
 
 ```bash
-# Full reindex (guidance → code-map → tests → patterns → pretrain → HNSW rebuild)
+# Full reindex (guidance → code-map → tests → patterns → embeddings → HNSW rebuild)
 node bin/index-all.mjs
 
 # Individual indexers

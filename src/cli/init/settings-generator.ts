@@ -437,7 +437,7 @@ function generateHooksConfig(config: HooksConfig): object {
     },
   ];
 
-  // SessionStart — launch daemon, indexers, pretrain via session-start-launcher
+  // SessionStart — launch daemon and indexers via session-start-launcher
   if (config.sessionStart) {
     hooks.SessionStart = [
       {

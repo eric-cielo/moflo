@@ -250,7 +250,7 @@ _claude_flow() {
                         'post-task:After task completion'
                         'route:Route task to agent'
                         'explain:Explain routing'
-                        'pretrain:Bootstrap intelligence'
+                        'pretrain:Report coding conventions'
                         'build-agents:Generate agent configs'
                         'metrics:Show metrics'
                         'transfer:Transfer learning'

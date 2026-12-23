@@ -83,7 +83,7 @@ Whenever the launcher mutates anything, it prints to stdout (which Claude Code c
 ```
 moflo: upgraded (4.9.5 → 4.9.10)
 moflo: updated .claude/settings.json (rewrote 2 stale hook wirings)
-moflo: starting background tasks (daemon, indexer, pretrain — CPU may briefly spike)
+moflo: starting background tasks (daemon, indexer — CPU may briefly spike)
 ```
 
 Failures land on stderr and similarly surface to the agent. If something silently fails, that's a bug — file an issue.

@@ -148,7 +148,7 @@ The shipped agent roster — each is invoked via the `Agent` tool with `subagent
 | `session-start`    | Start/restore session                    | `--session-id`, `--auto-configure`          |
 | `session-end`      | End session and persist state            | `--generate-summary`, `--export-metrics`    |
 | `session-restore`  | Restore a previous session               | `--session-id`, `--latest`                  |
-| `pretrain`         | Bootstrap intelligence from repo         | `--model-type`, `--epochs`                  |
+| `pretrain`         | Report coding conventions in a repo      | `--depth`, `--file-types`                   |
 | `build-agents`     | Generate optimized agent configs         | `--agent-types`, `--focus`                  |
 | `metrics`          | View learning metrics dashboard          | `--v3-dashboard`, `--format`                |
 | `transfer`         | Transfer patterns via IPFS registry      | `store`, `from-project`                     |

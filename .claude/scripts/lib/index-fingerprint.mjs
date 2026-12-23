@@ -5,7 +5,7 @@
  * global fingerprint. Two failure modes shipped with that:
  *
  *   1. Memory writes bump memory.db mtime → fingerprint invalidates → full
- *      chain re-runs (guidance, code-map, tests, patterns, pretrain, embeddings,
+ *      chain re-runs (guidance, code-map, tests, patterns, embeddings,
  *      HNSW) even though only build-embeddings and HNSW had actual work. The
  *      heavy steps cost minutes; this is the customer-visible CPU peg.
  *
@@ -15,7 +15,7 @@
  *
  * Per-step gates fix both: each step computes a fingerprint over inputs IT
  * cares about. Source edits trigger code-map but not guidance/embeddings.
- * Memory writes trigger embeddings/HNSW but not code-map/pretrain.
+ * Memory writes trigger embeddings/HNSW but not code-map.
  *
  * Storage: a single `.moflo/index-step-fingerprints.json` keyed by step name.
  * Bumping FINGERPRINT_VERSION invalidates older payloads (graceful migration
@@ -34,6 +34,7 @@
  * step to run (safe fallback, never silently skip work).
  */
 
+import { currentCommit } from './code-patterns.mjs';
 import {
   existsSync,
   readFileSync,
@@ -129,9 +130,9 @@ function newestMtimeRecursive(dir, depth = 6) {
 }
 
 // Per-process memo for `git ls-files` results. Multiple steps (code-map,
-// patterns-index, pretrain) gate on the same SOURCE_GLOBS, and the orchestrator
+// patterns-index) gate on the same SOURCE_GLOBS, and the orchestrator
 // computes each fingerprint twice (pre-gate + post-run). Without the memo
-// that's 6 git subprocess spawns per session over identical inputs.
+// that's 4 git subprocess spawns per session over identical inputs.
 const _gitListCache = new Map();
 
 /**
@@ -231,7 +232,8 @@ const STEP_FINGERPRINT_COMPUTERS = {
     // An upgrade can change how tests are linked to source files.
     mofloPkg: safeMtime(resolve(projectRoot, 'node_modules/moflo/package.json')),
   }),
-  'patterns-index': (projectRoot) => sourceScopeFingerprint(projectRoot),
+  // Files that change together come from history, so a new commit counts too.
+  'patterns-index': (projectRoot) => ({ ...sourceScopeFingerprint(projectRoot), head: currentCommit(projectRoot) }),
 
   // Library-docs grounding (#1184). Re-index when installed dependency versions
   // change — which rewrites the lockfile (npm/yarn/pnpm/bun) — or when the dep
@@ -242,8 +244,6 @@ const STEP_FINGERPRINT_COMPUTERS = {
     lock: newestLockfileMtime(projectRoot),
     pkg: safeMtime(resolve(projectRoot, 'package.json')),
   }),
-
-  'pretrain':       (projectRoot) => ({ sourceList: gitFileListHash(projectRoot, SOURCE_GLOBS) }),
 
   // The DB mtime is only a secondary signal here — the authoritative one is
   // the work probe below, which asks the database directly whether any row

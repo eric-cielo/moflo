@@ -84,7 +84,7 @@ describe.skipIf(isWindows)('index-all.mjs reaps the in-flight step on SIGTERM (#
    *
    * Everything else is deliberately absent so the plan stays a single step:
    *   - no `node_modules/moflo/bin/cli.js` / `node_modules/.bin/flo` / `bin/cli.js`
-   *     → `pretrain` and `hnsw-rebuild` are skipped (CLI not found)
+   *     → `hnsw-rebuild` is skipped (CLI not found)
    *   - no `build-embeddings.mjs` planted → skipped (script not found)
    *   - moflo.yaml disables every other indexer
    */

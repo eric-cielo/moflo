@@ -235,7 +235,7 @@ function navigationFrom(
 // #1262 lever #1 (dedup-by-source): collapse multiple representations of the
 // SAME underlying source to one result slot. Dogfooding showed a dense query's
 // top-8 is routinely ~40% duplicates — e.g. one file indexed in code-map as
-// `file:<path>` AND in patterns as `pattern:file:<path>`, or a test surfaced as
+// `file:<path>` AND in patterns as `pattern:file:<path>` (before a reindex clears those), or a test surfaced as
 // both `file:<path>` and `test-file:<path>`. Path-bearing keys reduce to their
 // path; symbol/chunk/learning keys keep their own identity (a `pattern:class:X`
 // symbol view is NOT the same source as the file, so it survives separately).

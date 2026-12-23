@@ -197,11 +197,20 @@ describe('#1497 indexers honour scope and sweep previously leaked rows', () => {
   afterEach(() => { rmSync(root, { recursive: true, force: true }); });
 
   it('patterns: never a gitignored file or test file; narrowing scope removes rows', { timeout: 60_000 }, async () => {
+    // Only shared code is a pattern, so give every candidate file enough users.
+    const names = ['cdk.out/asset.abc123/index.mjs', 'lib/stack.ts'].map((f) => `infra/cdk/${f}`)
+      .concat('scripts/tool.mjs', ...['service.ts', 'service.test.ts', 'generated/schema.ts'].map((f) => `packages/core/src/${f}`));
+    const exported = ['Bundled', 'Stack', 'Tool', 'CoreService', 'XTest', 'Schema'];
+    for (const user of ['a', 'b', 'c']) {
+      write(root, `packages/core/src/${user}.ts`, names.map((f, i) => `import { ${exported[i]} } from '../../../${f}';`).join('\n'));
+    }
+
     runIndexer('index-patterns.mjs', root);
     let keys = await keysIn(root, 'patterns');
     expect(keys.some(k => k.includes('cdk.out'))).toBe(false);
     expect(keys.some(k => /\.(test|spec)\./.test(k))).toBe(false);
     expect(keys.some(k => k.includes('tool.mjs'))).toBe(true);
+    expect(keys.some(k => k.includes('schema.ts'))).toBe(true);
 
     writeFileSync(join(root, 'moflo.yaml'), SCOPED_YAML);
     runIndexer('index-patterns.mjs', root);

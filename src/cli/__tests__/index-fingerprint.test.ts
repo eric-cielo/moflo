@@ -3,7 +3,7 @@
  *
  * The 4.9.7 global gate fixed the CPU peg only when nothing changed. As soon
  * as memory.db mtime bumped (every memory_store call) the entire chain re-ran
- * — including pretrain + HNSW rebuild — even though only build-embeddings had
+ * — including HNSW rebuild — even though only build-embeddings had
  * actual work. Per-step gates fix that: each step gates on its own inputs.
  *
  * Tests construct a synthetic consumer tree and assert each gate decision in
@@ -78,7 +78,7 @@ const FS_ONLY_STEPS = ['guidance-index', 'reference-index', 'build-embeddings', 
 // Steps backed by git ls-files. In a fresh tmpdir the git call returns null,
 // so the fingerprint object is `{ <key>: null }`. The gate still works:
 // equality comparisons of the same null fingerprint match → skip.
-const GIT_BACKED_STEPS = ['code-map', 'test-index', 'patterns-index', 'pretrain'] as const;
+const GIT_BACKED_STEPS = ['code-map', 'test-index', 'patterns-index'] as const;
 
 describe('index-fingerprint — per-step gate (#858)', () => {
   let tree: ConsumerTree;
@@ -95,7 +95,7 @@ describe('index-fingerprint — per-step gate (#858)', () => {
     const { STEP_NAMES, computeStepFingerprint } = await loadGate();
     expect(STEP_NAMES).toEqual([
       'guidance-index', 'code-map', 'test-index', 'patterns-index',
-      'reference-index', 'pretrain', 'build-embeddings', 'hnsw-rebuild',
+      'reference-index', 'build-embeddings', 'hnsw-rebuild',
     ]);
     // Every name resolves to a working computer (no missing entries).
     for (const name of STEP_NAMES) {

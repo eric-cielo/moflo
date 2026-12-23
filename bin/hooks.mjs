@@ -278,9 +278,9 @@ async function main() {
         // Run all DB-writing indexers SEQUENTIALLY in a single background process.
         // This avoids sql.js last-write-wins concurrency (#78) and ensures
         // HNSW rebuild runs after all indexers finish (#81).
-        // Chain: guidance → code-map → tests → patterns → pretrain → build-embeddings → HNSW rebuild.
+        // Chain: guidance → code-map → tests → patterns → build-embeddings → HNSW rebuild.
         //
-        // The chain's pretrain + build-embeddings steps load and exercise the
+        // The chain's build-embeddings step loads and exercises the
         // fastembed model — that is the embeddings-engine warmup. We do NOT
         // also fire `cli embeddings init` here: its action runs a full
         // safelyRunEmbeddingsMigration() which writes to .moflo/moflo.db via
@@ -499,9 +499,6 @@ function runBackgroundTraining() {
   for (const ptype of patternTypes) {
     spawnWindowless('node', [localCli, 'neural', 'train', '--pattern-type', ptype, '--epochs', '2'], `MicroLoRA training: ${ptype}`);
   }
-
-  // Run pretrain to update ReasoningBank
-  spawnWindowless('node', [localCli, 'hooks', 'pretrain'], 'ReasoningBank pretrain');
 
   // Run EWC++ memory consolidation (prevents catastrophic forgetting)
   spawnWindowless('node', [localCli, 'hooks', 'worker', 'dispatch', '--trigger', 'consolidate', '--background'], 'EWC++ consolidation');

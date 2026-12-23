@@ -418,7 +418,7 @@ const toolsCommand: Command = {
         { name: 'hooks_post-edit', category: 'hooks', description: 'Post-edit hook', enabled: true },
         { name: 'hooks_pre-command', category: 'hooks', description: 'Pre-command hook', enabled: true },
         { name: 'hooks_post-command', category: 'hooks', description: 'Post-command hook', enabled: true },
-        { name: 'hooks_pretrain', category: 'hooks', description: 'Pretrain from repo', enabled: true },
+        { name: 'hooks_pretrain', category: 'hooks', description: 'Report coding conventions', enabled: true },
         { name: 'hooks_metrics', category: 'hooks', description: 'Learning metrics', enabled: true },
         { name: 'hooks_list', category: 'hooks', description: 'List hooks', enabled: true },
 

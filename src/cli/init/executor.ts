@@ -1769,7 +1769,7 @@ npx moflo doctor --fix
 #### Intelligence Hooks (3)
 | Hook | Description |
 |------|-------------|
-| \`pretrain\` | Bootstrap intelligence |
+| \`pretrain\` | Report coding conventions |
 | \`build-agents\` | Generate configs |
 | \`transfer\` | Pattern transfer |
 

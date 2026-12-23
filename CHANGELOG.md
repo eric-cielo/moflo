@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — patterns you save are no longer deleted
+
+- **Reindexing deleted anything saved in the `patterns` namespace.** The indexer removed every entry it had not
+  written itself, so a pattern that you or Claude saved was lost the next time a source file changed. It now
+  removes only its own entries. Patterns already lost cannot be recovered.
+
+### Changed — the `patterns` namespace is useful
+
+- **It now holds two things**: helpers that three or more files share, with what they do and an example, and
+  files that usually change together, from git history. It used to list the names in each file, which `code-map`
+  already does. The old generated entries are cleared the first time the indexer runs after an upgrade.
+- **`flo hooks pretrain` only reports.** It stored rows such as `Module "{" imported 27 times`, after waiting
+  almost five seconds on steps that did nothing. It no longer stores anything or runs in the background, and
+  `--skip-cache`, `--with-embeddings` and `--embedding-model`, which had no effect, are gone.
+- **`flo healer` reports a learning component that returns nothing.** Any saved pattern used to hide it.
+
 ### Security — hono updated
 
 - **`hono` is 4.13.28 here**, which fixes a low-severity advisory in its AWS Lambda adapter. moflo does not use
