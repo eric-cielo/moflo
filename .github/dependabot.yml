@@ -1,23 +1,31 @@
 version: 2
 updates:
-  # Enable version updates for npm dependencies in the memory module
   - package-ecosystem: "npm"
-    directory: "/memory"
+    directory: "/"
     schedule:
       interval: "weekly"
       day: "monday"
       time: "09:00"
-    open-pull-requests-limit: 10
-    reviewers:
-      - "ruvnet"
+    open-pull-requests-limit: 5
     labels:
       - "dependencies"
-      - "npm"
     commit-message:
       prefix: "chore"
       include: "scope"
+    groups:
+      # One pull request for everything that should not break anything.
+      minor-and-patch:
+        update-types: ["minor", "patch"]
+        # Still 0.x, where a minor version may break things.
+        exclude-patterns: ["@anush008/tokenizers"]
+    ignore:
+      # @modelcontextprotocol/sdk needs hono 4.
+      - dependency-name: "hono"
+        update-types: ["version-update:semver-major"]
+      # Follows the Node version we develop on, not the newest one.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
 
-  # Enable version updates for GitHub Actions
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
@@ -25,28 +33,11 @@ updates:
       day: "monday"
       time: "09:00"
     open-pull-requests-limit: 5
-    reviewers:
-      - "ruvnet"
     labels:
       - "dependencies"
-      - "github-actions"
     commit-message:
       prefix: "chore"
       include: "scope"
-
-  # Enable version updates for Deno dependencies
-  - package-ecosystem: "gomod"
-    directory: "/"
-    schedule:
-      interval: "weekly"
-      day: "monday"
-      time: "09:00"
-    open-pull-requests-limit: 5
-    reviewers:
-      - "ruvnet"
-    labels:
-      - "dependencies"
-      - "deno"
-    commit-message:
-      prefix: "chore"
-      include: "scope"
+    groups:
+      actions:
+        patterns: ["*"]
