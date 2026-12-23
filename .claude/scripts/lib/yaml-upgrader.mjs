@@ -43,7 +43,7 @@ session_continuity:
     block: `# Auto-meditate (#1198) — the automatic counterpart to /meditate. When enabled,
 # moflo recognizes durable lessons in the LIVE session (a tiny answer-first note
 # on course-corrections / errors / decisions) and distills them into long-term
-# memory at the next session-start via a cheap headless Haiku pass — deduped.
+# memory at the next session-start in a short background pass on your own model — deduped.
 # Ships ON; set false to opt out.
 auto_meditate:
   enabled: true

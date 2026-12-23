@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — moflo no longer picks the model for you
+
+- **Auto-meditate runs on the model you chose in Claude Code.** It was fixed to an old version of Haiku.
+- **So do the background workers** (`ultralearn`, `refactor`, `deepdive` and `flo headless`), which were fixed to Opus
+  or Sonnet. The reviewers that `/flo-simplify` and `/verify` launch still choose their own.
+- **Auto-meditate no longer drops lessons it could not save.** If Claude was not allowed to use the memory tools,
+  the lessons were marked as done. They now wait for the next session.
+
 ### Fixed — no more "Upgrading moflo memory" at every session start
 
 - **moflo re-indexed its own run records at every start**, showed the upgrade notice again, and then removed them

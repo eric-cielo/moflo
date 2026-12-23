@@ -72,7 +72,7 @@ export interface MofloConfig {
    * Auto-meditate (#1198) — the automatic counterpart to `/meditate`. When
    * `enabled`, a UserPromptSubmit hook recognizes durable lessons in the LIVE
    * session and a session-start pass distills them into the `learnings`
-   * namespace via a bounded headless Haiku run. Defaults ON (opt out with
+   * namespace via a bounded headless run. Defaults ON (opt out with
    * `enabled: false`); the `rc` dist-tag gated the initial rollout.
    */
   auto_meditate: {

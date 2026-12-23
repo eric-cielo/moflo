@@ -13,7 +13,7 @@
  *   scrape  (Stop) — read the transcript tail, extract <meditate-capture> tags
  *           from the last ASSISTANT message(s), and append the raw one-liners to
  *           the JSON ledger (.moflo/meditate-ledger.json). No moflo.db write, no
- *           dedup yet — the bounded Haiku distill (bin/meditate-distill.mjs) does
+ *           dedup yet — the bounded distill (bin/meditate-distill.mjs) does
  *           that later, writer-safe, via memory_store.
  *
  * Both modes early-return cheaply when auto-meditate is OFF or CLAUDE_CODE_HEADLESS

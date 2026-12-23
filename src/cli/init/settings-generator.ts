@@ -53,10 +53,6 @@ export function generateSettings(options: InitOptions): object {
   // stamping a tool's identity into someone else's permanent git history is not
   // moflo's call to make. Do not reintroduce — see issue #1398.
 
-  // Note: Claude Code expects 'model' to be a string, not an object
-  // Model preferences are stored in moflo settings instead
-  // settings.model = 'sonnet'; // Uncomment if you want to set a default model
-
   settings.env = {
     // moflo-specific environment (#1209 — emit MOFLO_*; readers still accept
     // the pre-rebrand CLAUDE_FLOW_* names as a fallback via env-compat.ts)

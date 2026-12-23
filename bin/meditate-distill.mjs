@@ -2,13 +2,13 @@
 /**
  * Auto-meditate Stage 2 — DISTILL (#1198). Fired DETACHED by the session-start
  * launcher (never inline — the launcher's contract is spawn-and-exit). Runs ONE
- * bounded headless Haiku `claude --print` that executes #1187's /meditate
+ * bounded headless `claude --print`, on the user's own model, that executes #1187's /meditate
  * distillation over the ledger one-liners (NOT the transcript): dedup-search
  * `learnings` (≥0.80 → update same key), store via memory_store. Because the
  * headless session calls memory_store itself, writes route through the daemon
  * single-writer chokepoint (#981) — writer-safe, no raw cross-process db write.
  *
- * Haiku is a FORMATTER, not a judge: the durability gate already passed upstream
+ * The model is a FORMATTER, not a judge: the durability gate already passed upstream
  * in the live model when the lesson was captured, so this unattended pass cannot
  * pollute `learnings` with junk it invented.
  *
@@ -18,7 +18,7 @@
  *     won't fire us in headless, but self-guarding prevents any infinite spawn).
  *   - empty ledger — exit without spawning anything.
  *
- * Only entries in the snapshot we hand to Haiku are marked distilled on success,
+ * Only entries in the snapshot we hand to the model are marked distilled on success,
  * so captures that arrive DURING the run survive for the next pass.
  *
  * Test seam: MOFLO_MEDITATE_DISTILL_NODE_STUB — when set to a path, the model
@@ -35,20 +35,23 @@ import { appendFileSync, mkdirSync } from 'fs';
 import { resolve, dirname } from 'path';
 import { findProjectRoot } from './lib/moflo-paths.mjs';
 import {
-  HAIKU_MODEL_ID,
   readMeditateConfig,
   isHeadless,
   readLedger,
   pendingEntries,
   buildDistillPrompt,
+  NO_MEMORY_TOOLS,
   markLedgerDistilled,
 } from './lib/meditate.mjs';
 
-/** Cap candidates per pass — keeps the Haiku prompt small (cheap, fast). Extra
+/** Cap candidates per pass — keeps the prompt small and the run short. Extra
  *  pending entries roll into the next session's pass. */
 const DISTILL_BATCH_MAX = 25;
-/** Hard ceiling on the headless run; killed past this. */
-const DISTILL_TIMEOUT_MS = 120_000;
+/** All this pass needs. Named here so it also works where the project's own
+ *  permission rules are not applied. */
+const DISTILL_TOOLS = 'mcp__moflo__memory_search,mcp__moflo__memory_store';
+/** Hard ceiling on the headless run; killed past this. A full batch took 74s on Opus. */
+const DISTILL_TIMEOUT_MS = 5 * 60_000;
 
 function log(projectRoot, line) {
   try {
@@ -63,14 +66,13 @@ function runHeadless(projectRoot, prompt) {
   return new Promise((res) => {
     const stub = process.env.MOFLO_MEDITATE_DISTILL_NODE_STUB;
     const cmd = stub ? process.execPath : 'claude';
-    const args = stub ? [stub, '--print', prompt] : ['--print', prompt];
+    const args = [...(stub ? [stub] : []), '--print', prompt, '--allowedTools', DISTILL_TOOLS];
 
     const env = {
       ...process.env,
       CLAUDE_CODE_HEADLESS: 'true',     // mark the child so its own hooks no-op (#860)
-      ANTHROPIC_MODEL: HAIKU_MODEL_ID,  // cheap formatter model
       // Deterministic provenance: the write path stamps source:auto-meditate on
-      // these learnings writes even if Haiku omits the tag it's asked to add
+      // these learnings writes even if the model omits the tag it's asked to add
       // (#1203 follow-up). Honoured by storeEntry in memory/entries-write.ts.
       MOFLO_LEARNINGS_SOURCE: 'auto-meditate',
     };
@@ -110,10 +112,15 @@ async function main() {
   const prompt = buildDistillPrompt(batch);
 
   const result = await runHeadless(projectRoot, prompt);
+  // Claude exits 0 even when it could save nothing; marking those would lose them.
+  if (result.success && result.output.split(/\r?\n/).some((line) => line.trim() === NO_MEMORY_TOOLS)) {
+    result.success = false;
+    result.error = 'the memory tools were not available';
+  }
   if (result.success) {
     const marked = markLedgerDistilled(projectRoot, batch.map((e) => e.id));
     const summary = String(result.output || '').trim().split('\n').filter(Boolean).pop() || '(no summary)';
-    log(projectRoot, `distilled ${batch.length} candidate(s), marked ${marked} — haiku: ${summary.slice(0, 200)}`);
+    log(projectRoot, `distilled ${batch.length} candidate(s), marked ${marked} — ${summary.slice(0, 200)}`);
   } else {
     // Leave the ledger untouched so the next session retries.
     log(projectRoot, `distill failed (${result.error || 'non-zero exit'}) — ${batch.length} candidate(s) retained for retry`);
