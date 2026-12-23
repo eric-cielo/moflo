@@ -132,7 +132,13 @@ export function getBridgeLastError(): Error | null {
 export function logBridgeError(context: string, err: unknown, opts?: { alwaysLog?: boolean }): void {
   if (process.env.MOFLO_BRIDGE_QUIET && !opts?.alwaysLog) return;
   const msg = errorDetail(err);
-  console.error(`[moflo] ${context}: ${msg}`);
+  // daemon.log is append-only across restarts, so an undated line cannot be tied
+  // to a daemon run. The SQLite code separates a writer holding the lock (5)
+  // from a stale read snapshot (517); both read "database is locked".
+  const { errcode, code } = (err ?? {}) as { errcode?: unknown; code?: unknown };
+  const id = errcode ?? code;
+  const suffix = id === undefined ? '' : `code ${String(id)}, `;
+  console.error(`[moflo] ${context}: ${msg} (${suffix}${new Date().toISOString()})`);
 }
 
 /**

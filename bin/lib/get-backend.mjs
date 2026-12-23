@@ -168,6 +168,7 @@ function openNodeSqlite(dbPath, opts) {
       // journal-mode change, so this one pragma needs its own retry (#1471).
       setWalWithRetry(db, dbPath);
       db.exec('PRAGMA synchronous = NORMAL');
+      db.exec(`PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES}`);
       // Phase 4 / #1083 — network-FS detection. SQLite's POSIX advisory locks
       // and WAL shared-memory both fail silently on NFS/SMB; the engine falls
       // back to a non-WAL journal mode rather than erroring. Read journal_mode
@@ -199,6 +200,8 @@ function sleepMs(ms) {
  * restores it after narrowing it for a probe.
  */
 const OPEN_BUSY_TIMEOUT_MS = 15_000;
+/** See the daemon-backend.ts twin. Both must use the same limit. */
+export const WAL_SIZE_LIMIT_BYTES = 8 * 1024 * 1024;
 /**
  * Budget for the post-exhaustion probe. The query form of `PRAGMA
  * journal_mode` takes a SHARED lock and IS covered by the busy handler, so it
@@ -459,10 +462,18 @@ function wrapNodeSqliteStmt(stmt) {
   let pendingParams = null;
   let iter = null;
   let currentRow = null;
+  // Dropping the reference is not enough: an unfinished cursor keeps its read
+  // transaction open. See `closeIter` in the daemon-backend.ts twin.
+  const closeIter = () => {
+    const open = iter;
+    iter = null;
+    try { open?.return?.(); }
+    catch { /* database already closed, so the read ended with it */ }
+  };
   return {
     bind: (params) => {
+      closeIter();
       pendingParams = params && params.length > 0 ? params : null;
-      iter = null;
       currentRow = null;
     },
     step: () => {
@@ -485,11 +496,10 @@ function wrapNodeSqliteStmt(stmt) {
     free: () => {
       // sql.js's `Statement.free()` finalises the underlying statement;
       // node:sqlite has no per-statement finalize (StatementSync is GC'd
-      // when the Database closes). The wrapper's `free()` instead resets
-      // the iteration state so the next `bind()`+`step()` cycle starts
-      // cleanly. Functional parity with sql.js callers despite the
-      // different underlying lifecycle.
-      iter = null;
+      // when the Database closes). The wrapper's `free()` instead closes the
+      // cursor, ending its read transaction, so the next `bind()`+`step()`
+      // cycle starts cleanly.
+      closeIter();
       currentRow = null;
       pendingParams = null;
     },

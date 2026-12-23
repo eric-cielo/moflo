@@ -21,6 +21,7 @@
 import './suppress-sqlite-warning.js';
 import { EventEmitter } from 'node:events';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
+import { WAL_SIZE_LIMIT_BYTES } from './daemon-backend.js';
 import { cosineSimilarity } from './hnsw-lite.js';
 import {
   IMemoryBackend,
@@ -133,6 +134,7 @@ export class SqliteBackend extends EventEmitter implements IMemoryBackend {
         db.exec('PRAGMA busy_timeout = 15000');
         db.exec('PRAGMA journal_mode = WAL');
         db.exec('PRAGMA synchronous = NORMAL');
+        db.exec(`PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES}`);
       }
 
       this.db = db;
