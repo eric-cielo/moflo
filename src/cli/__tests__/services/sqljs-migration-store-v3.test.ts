@@ -324,3 +324,28 @@ describe('SqlJsMemoryEntriesStore — eligibility-aware repair (#650)', () => {
     db.close();
   });
 });
+
+describe('rows that have no embedding on purpose', () => {
+  it('are not work, or every session start would announce another memory upgrade', async () => {
+    const db = freshV3Db();
+    const add = (id: string, namespace: string | null, model: string | null): void =>
+      db.run(`INSERT INTO memory_entries (id, key, namespace, content, embedding_model) VALUES (?, ?, ?, 'text', ?)`, [id, id, namespace, model]);
+    add('run', 'tasklist', null);
+    add('swarm', 'swarm-topology', null);
+    add('opted-out', 'notes', 'none');
+
+    const store = new SqlJsMemoryEntriesStore(db, 'moflo.db', { targetModel: CANONICAL_EMBEDDING_MODEL });
+    expect(await store.hasIneligibleRows()).toBe(false);
+    expect(await store.countItems()).toBe(0);
+    expect(await store.iterItems(null, 10)).toEqual([]);
+
+    add('lesson', 'learnings', null);
+    add('old-model', 'guidance', 'some-old-model');
+    add('no-namespace', null, null);
+    expect(await store.hasIneligibleRows()).toBe(true);
+    expect(await store.countItems()).toBe(3);
+    expect((await store.iterItems(null, 10)).map((r) => r.id)).toEqual(['lesson', 'no-namespace', 'old-model']);
+    expect((await store.iterItems('lesson', 10)).map((r) => r.id)).toEqual(['no-namespace', 'old-model']);
+    db.close();
+  });
+});

@@ -849,7 +849,7 @@ flo --version                    # Show version
 
 ### Hooks (enabled OOTB)
 
-Hooks are shell commands that Claude Code runs automatically at specific points in its lifecycle. MoFlo installs 26 hook bindings across 8 lifecycle events. You don't invoke these — they fire automatically.
+Hooks are shell commands that Claude Code runs automatically at specific points in its lifecycle. MoFlo installs 36 hook bindings across 10 lifecycle events. You don't invoke these — they fire automatically.
 
 | Hook Event | What fires | What it does | Enabled OOTB |
 |------------|-----------|-------------|:---:|
@@ -873,7 +873,7 @@ Hooks are shell commands that Claude Code runs automatically at specific points 
 | **SubagentStop** | `agent-tracker` | Records that a sub-agent finished, so `swarm_status` shows real agents | Yes |
 | **SessionStart** | `session-start-launcher.mjs` | Launches auto-indexers (guidance, code map, tests), restores session state, fires the auto-meditate distillation pass | Yes |
 | **SessionStart** | `auto-memory-hook.mjs` | Imports auto-memory entries from Claude's persistent memory | Yes |
-| **Stop** | `flo hooks session-end` | Persists session metrics, exports learning data | Yes |
+| **SessionEnd** | `flo hooks session-end` | Stops the background processes moflo started for this session | Yes |
 | **Stop** | `auto-memory-hook.mjs` | Syncs auto-memory state on session close | Yes |
 | **Stop** | `session-continuity.mjs capture` | Captures a "where you left off" session digest for relevance-gated injection at the next session start | Yes |
 | **Stop** | `meditate-capture.mjs meditate-scrape` | Auto-meditate: scrapes the lessons recognized this session into the distillation queue | Yes |
@@ -896,7 +896,7 @@ These are the backend systems that hooks and commands interact with.
 | **SONA Learning** | Self-Optimizing Neural Architecture that learns from task trajectories | Keeps a record of which kinds of task went well, across sessions | Yes |
 | **MicroLoRA Adaptation** | Rank-2 LoRA weight updates from successful patterns | Fine-grained model adaptation without full retraining | Yes |
 | **EWC++ Consolidation** | Elastic Weight Consolidation that prevents catastrophic forgetting | New learning doesn't overwrite patterns from earlier sessions | Yes |
-| **Session Persistence** | Stop hook exports session metrics; SessionStart hook restores prior state | Patterns learned on Monday are available on Friday | Yes |
+| **Session Persistence** | Stop hook saves where you left off; SessionStart hook brings it back | Patterns learned on Monday are available on Friday | Yes |
 | **Auto-Meditate** | Recognizes durable lessons in the live session and distills them into the `learnings` namespace in a background pass at the next session start | The high-signal lessons from each session are kept automatically — no need to remember to run `/meditate` | Yes |
 | **Status Line** | Live dashboard showing git branch, session state, memory stats, MCP status | At-a-glance visibility into what MoFlo is doing | Yes |
 | **MCP Tool Server** | 80+ MCP tools for memory, hooks, coordination, spells, swarm, etc. (schemas deferred by default) | Lets Claude Code call MoFlo functionality directly | Yes (deferred) |
@@ -951,7 +951,7 @@ MoFlo uses a SQLite database (via Node 22's built-in `node:sqlite` — no native
 
 **Session start indexing** — Background indexers (guidance, code map, tests) run on every session start. They're incremental — unchanged files are skipped — and run in parallel so they don't block the session.
 
-**Cross-session persistence** — Everything stored in the database survives across sessions. Patterns learned on Monday are available on Friday. The stop hook exports session metrics, and the session-restore hook loads prior state.
+**Cross-session persistence** — Everything stored in the database survives across sessions. Patterns learned on Monday are available on Friday. The stop hook saves where you left off, and the next session start brings it back.
 
 ### For Claude
 
