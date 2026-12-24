@@ -54,6 +54,9 @@ export interface MofloConfig {
   auto_index: {
     guidance: boolean;
     code_map: boolean;
+    tests: boolean;
+    patterns: boolean;
+    reference: boolean;
   };
 
   /**
@@ -302,6 +305,9 @@ const DEFAULT_CONFIG: MofloConfig = {
   auto_index: {
     guidance: true,
     code_map: true,
+    tests: true,
+    patterns: true,
+    reference: true,
   },
   session_continuity: {
     capture: true,
@@ -506,6 +512,9 @@ function mergeConfig(raw: Record<string, any>, root: string): MofloConfig {
     auto_index: {
       guidance: raw.auto_index?.guidance ?? raw.autoIndex?.guidance ?? DEFAULT_CONFIG.auto_index.guidance,
       code_map: raw.auto_index?.code_map ?? raw.autoIndex?.code_map ?? DEFAULT_CONFIG.auto_index.code_map,
+      tests: raw.auto_index?.tests ?? raw.autoIndex?.tests ?? DEFAULT_CONFIG.auto_index.tests,
+      patterns: raw.auto_index?.patterns ?? raw.autoIndex?.patterns ?? DEFAULT_CONFIG.auto_index.patterns,
+      reference: raw.auto_index?.reference ?? raw.autoIndex?.reference ?? DEFAULT_CONFIG.auto_index.reference,
     },
     session_continuity: {
       capture: raw.session_continuity?.capture ?? raw.sessionContinuity?.capture ?? DEFAULT_CONFIG.session_continuity.capture,

@@ -8,7 +8,10 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import * as fs from 'node:fs';
 import * as http from 'node:http';
+import * as os from 'node:os';
+import * as path from 'node:path';
 
 // Mock moflo-config to control the daemon-disabled path
 const mockLoadConfig = vi.fn();
@@ -25,6 +28,7 @@ import {
   tryDaemonList,
   tryDaemonStats,
   _resetForTest,
+  _setBusyWaitForTest,
 } from '../../memory/daemon-write-client.js';
 
 // ============================================================================
@@ -370,6 +374,7 @@ describe('daemon-write-client', () => {
   });
 
   it('tryDaemonStore returns routed:false on HTTP timeout', async () => {
+    _setBusyWaitForTest(100);
     fake = await startFakeDaemon();
     process.env.MOFLO_DAEMON_PORT = String(fake.port);
     let invoked = 0;
@@ -380,7 +385,7 @@ describe('daemon-write-client', () => {
       // count below.
       if (req.url === '/api/health') { res.writeHead(404); res.end(); return; }
       invoked++;
-      // Hold the connection open beyond the 100ms timeout
+      // Hold the connection open beyond the timeout
       setTimeout(() => { res.writeHead(200); res.end('{}'); }, 500);
     });
 
@@ -593,6 +598,94 @@ describe('daemon-write-client', () => {
   });
 
   // ── tryDaemonList (#1058) ─────────────────────────────────────────────
+
+  describe('a daemon that is running but busy', () => {
+    let project: string;
+    let lock: string;
+    beforeEach(() => {
+      project = fs.mkdtempSync(path.join(os.tmpdir(), 'busy-daemon-'));
+      lock = path.join(project, '.moflo', 'daemon.lock');
+      fs.mkdirSync(path.dirname(lock));
+      fs.writeFileSync(lock, '{}');
+      vi.stubEnv('CLAUDE_PROJECT_DIR', project);
+    });
+    afterEach(() => {
+      vi.unstubAllEnvs();
+      fs.rmSync(project, { recursive: true, force: true });
+    });
+
+    /** Answers nothing until `ms` have passed, as while it builds the search index. */
+    async function busyDaemon(ms: number): Promise<FakeDaemonHandle> {
+      const daemon = await startFakeDaemon();
+      const readyAt = Date.now() + ms;
+      daemon.setHandler((req, res) => {
+        setTimeout(() => {
+          if (res.destroyed) return;
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(req.url === '/api/memory/search' ? { ok: true, results: [] } : { ok: true, id: 'late' }));
+        }, Math.max(0, readyAt - Date.now()));
+      });
+      process.env.MOFLO_DAEMON_PORT = String(daemon.port);
+      return daemon;
+    }
+
+    it('is waited for by a search, even if a quick call just gave up on it', async () => {
+      fake = await busyDaemon(400);
+      expect((await tryDaemonGet({ namespace: 'n', key: 'k' })).routed).toBe(false);
+      expect((await tryDaemonSearch({ query: 'q' })).routed).toBe(true);
+    });
+
+    it('is waited for by a store', async () => {
+      fake = await busyDaemon(300);
+      expect(await tryDaemonStore({ namespace: 'n', key: 'k', value: 'v' })).toMatchObject({ routed: true, id: 'late' });
+    });
+
+    it("is not used when it does not say whose it is, since it can be another project's", async () => {
+      _setBusyWaitForTest(400);
+      fake = await startFakeDaemon();
+      fake.setHandler((req, res) => {
+        if (req.url === '/api/health') return;
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, id: 'elsewhere' }));
+      });
+      process.env.MOFLO_DAEMON_PORT = String(fake.port);
+      expect((await tryDaemonStore({ namespace: 'n', key: 'k', value: 'v' })).routed).toBe(false);
+      expect(fake.requests.filter((r) => r.url === '/api/memory/store')).toEqual([]);
+    });
+
+    it('gets one time limit for the checks and the request together', async () => {
+      _setBusyWaitForTest(600);
+      fake = await startFakeDaemon();
+      fake.setHandler((req, res) => {
+        if (req.url === '/api/memory/search') return;
+        setTimeout(() => { res.writeHead(req.url === '/api/health' ? 404 : 200); res.end('{}'); }, 200);
+      });
+      process.env.MOFLO_DAEMON_PORT = String(fake.port);
+      const startedAt = Date.now();
+      expect((await tryDaemonSearch({ query: 'q' })).routed).toBe(false);
+      expect(Date.now() - startedAt).toBeLessThan(900);
+    });
+
+    it('is not waited for when this project has no daemon', async () => {
+      fs.rmSync(lock);
+      fake = await busyDaemon(60_000);
+      const startedAt = Date.now();
+      expect((await tryDaemonSearch({ query: 'q' })).routed).toBe(false);
+      expect(Date.now() - startedAt).toBeLessThan(2_000);
+    });
+
+    it('is not waited for again once it proved stuck', async () => {
+      _setBusyWaitForTest(300);
+      fake = await busyDaemon(60_000);
+      const timed = async () => {
+        const startedAt = Date.now();
+        expect((await tryDaemonSearch({ query: 'q' })).routed).toBe(false);
+        return Date.now() - startedAt;
+      };
+      expect(await timed()).toBeGreaterThanOrEqual(290);
+      expect(await timed()).toBeLessThan(250);
+    });
+  });
 
   it('tryDaemonList returns routed:true with entries + total', async () => {
     fake = await startFakeDaemon();

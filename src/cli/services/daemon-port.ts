@@ -185,12 +185,13 @@ export function normalizeProjectRoot(p: string): string {
  *     should fall through to port-based discovery (the primary defence).
  *   - `{ kind: 'unreachable' }` — transport error / timeout. Caller's
  *     reachability layer already established the daemon's liveness; this
- *     means identity is unknowable, not that the daemon is down.
+ *     means identity is unknowable, not that the daemon is down. `answered` is
+ *     set when it did reply, with an error status.
  */
 export type DaemonIdentityProbe =
   | { kind: 'identity'; projectRoot: string }
   | { kind: 'legacy' }
-  | { kind: 'unreachable' };
+  | { kind: 'unreachable'; answered?: boolean };
 
 /**
  * Send `GET /api/health` to `127.0.0.1:<port>` and parse the daemon's
@@ -222,7 +223,7 @@ export function probeDaemonHealth(
         }
         if (status !== 200) {
           res.resume();
-          finish({ kind: 'unreachable' });
+          finish({ kind: 'unreachable', answered: true });
           return;
         }
         let buf = '';

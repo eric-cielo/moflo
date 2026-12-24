@@ -21,7 +21,8 @@ import { generateEmbedding } from './embedding-model.js';
 import { addToHNSWIndex, removeFromHNSWIndex } from './hnsw-singleton.js';
 import { getBridge } from './bridge-loader.js';
 import { tryDaemonStore, tryDaemonDelete } from './daemon-write-client.js';
-import { EMBEDDING_MODEL_OPT_OUT, getBridgeEmbedder, isEphemeralNamespace, missingEmbeddingCountSql } from './bridge-embedder.js';
+import { countVectors } from './bridge-core.js';
+import { EMBEDDING_MODEL_OPT_OUT, getBridgeEmbedder, isEphemeralNamespace } from './bridge-embedder.js';
 import { toFloat32 } from './controllers/_shared.js';
 import { serialiseMetadata } from './bridge-entries.js';
 import { changesPhrases, keepPhrases } from './phrase-vectors.js';
@@ -320,15 +321,9 @@ export async function storeEntry(options: {
     // Query exact stats while DB is still open. `missing` counts active
     // rows still waiting for a vector (not deliberate skips), surfaced via vector-stats.json so the
     // statusline can warn on coverage holes (#648 / #649).
-    let vecCount = 0, nsCount = 0, missingCount = 0;
+    let counts = { vectorCount: 0, namespaces: 0, missing: 0 };
     try {
-      const vc = db.exec("SELECT COUNT(*) FROM memory_entries WHERE status='active' AND embedding IS NOT NULL");
-      vecCount = vc[0]?.values?.[0]?.[0] as number ?? 0;
-      const nc = db.exec("SELECT COUNT(DISTINCT namespace) FROM memory_entries WHERE status='active'");
-      nsCount = nc[0]?.values?.[0]?.[0] as number ?? 0;
-      const missingSql = missingEmbeddingCountSql();
-      const mc = db.exec(missingSql.sql, missingSql.params);
-      missingCount = mc[0]?.values?.[0]?.[0] as number ?? 0;
+      counts = countVectors(db);
     } catch { /* table may not have status column in older DBs */ }
 
     db.close();
@@ -345,7 +340,7 @@ export async function storeEntry(options: {
     }
 
     // Update statusline cache with exact counts
-    writeVectorStatsCache(dbPath, { vectorCount: vecCount, namespaces: nsCount, missing: missingCount });
+    writeVectorStatsCache(dbPath, counts);
 
     // #1232 — write-through durable namespaces to the shared store (no-op
     // unless configured). Mirrors the bridge path above for the direct-write

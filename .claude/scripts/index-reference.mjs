@@ -29,6 +29,7 @@
  *   node node_modules/moflo/bin/index-reference.mjs --force     # Full reindex
  *   node node_modules/moflo/bin/index-reference.mjs --verbose   # Detailed logging
  *   node node_modules/moflo/bin/index-reference.mjs --stats     # Print stats and exit
+ *   node node_modules/moflo/bin/index-reference.mjs --no-embeddings  # Leave the vectors to a later step
  */
 
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs';
@@ -51,6 +52,7 @@ const HASH_CACHE_PATH = resolve(projectRoot, MOFLO_DIR, 'reference-hash.txt');
 
 const args = process.argv.slice(2);
 const force = args.includes('--force');
+const skipEmbeddings = args.includes('--no-embeddings');
 const verbose = args.includes('--verbose') || args.includes('-v');
 const statsOnly = args.includes('--stats');
 
@@ -180,7 +182,10 @@ async function main() {
   // Content-aware diff — unchanged rows keep their embeddings; orphaned chunks
   // (including every chunk of an upgraded package's old version) are swept.
   const db = await getDb();
-  const counts = applyIncrementalChunks(db, NAMESPACE, allEntries);
+  const counts = applyIncrementalChunks(db, NAMESPACE, allEntries, {
+    // Only rows written here may be removed: people save their own entries here too.
+    tagPattern: /"library-docs"/,
+  });
   if (counts.inserted + counts.updated + counts.removed > 0) db.save();
   db.close();
 
@@ -200,7 +205,7 @@ async function main() {
     const embeddingScript = resolveMofloBin(
       projectRoot, 'flo-embeddings', 'build-embeddings.mjs', { includeDevFallback: true },
     );
-    if (embeddingScript) {
+    if (embeddingScript && !skipEmbeddings) {
       const pm = createProcessManager(projectRoot);
       const result = pm.spawn('node', [embeddingScript, '--namespace', NAMESPACE], `build-embeddings-${NAMESPACE}`);
       if (result.skipped) {

@@ -7,9 +7,13 @@
  * CI pre-caches the model in the consumer-install-smoke workflow; locally the
  * first run downloads ~25 MB. Subsequent runs are network-free and fast.
  */
-import { describe, expect, it } from 'vitest';
+import { join } from 'node:path';
+import { InferenceSession, Tensor } from 'onnxruntime-node';
+import { describe, expect, it, vi } from 'vitest';
 
 import { FlagEmbedding, EmbeddingModel } from '../../embeddings/fastembed-inline/index.js';
+import { resolveCacheDir, retrieveModel } from '../../embeddings/fastembed-inline/model-loader.js';
+import { SharedSession } from '../../embeddings/fastembed-inline/shared-session.js';
 
 const TEST_TIMEOUT_MS = 120_000; // first-run download budget; later runs are <2s.
 
@@ -63,6 +67,49 @@ describe('fastembed-inline integration', () => {
       for (const row of batches) {
         expect(l2Norm(row)).toBeCloseTo(1.0, 5);
       }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'gives the model one text at a time without padding, and the vector padding would give',
+    async () => {
+      const model = await FlagEmbedding.init();
+      const run = vi.spyOn(InferenceSession.prototype, 'run');
+      const vectors = (await model.embed(['hello world', 'word '.repeat(400)], 32).next()).value!;
+      const shapes = run.mock.calls.map(([feeds]) => (feeds as Record<string, Tensor>).input_ids.dims);
+      run.mockRestore();
+      // [CLS] hello world [SEP], and 400 words with the same two marks.
+      expect(shapes).toEqual([[1, 4], [1, 402]]);
+
+      // Stored vectors come from versions that padded every text to 512 tokens.
+      const padded = (values: number[]) => new Tensor('int64', BigInt64Array.from({ length: 512 }, (_, i) => BigInt(values[i] ?? 0)), [1, 512]);
+      const modelDir = await retrieveModel(EmbeddingModel.AllMiniLML6V2, resolveCacheDir(), false);
+      const session = await InferenceSession.create(join(modelDir, 'model.onnx'));
+      const output = await session.run({
+        input_ids: padded([101, 7592, 2088, 102]),
+        attention_mask: padded([1, 1, 1, 1]),
+        token_type_ids: padded([]),
+      });
+      const cls = [...(output.last_hidden_state.data as Float32Array).subarray(0, 384)];
+      await session.release();
+      const length = l2Norm(cls);
+      for (let i = 0; i < 384; i++) expect(vectors[0][i]).toBeCloseTo(cls[i] / length, 5);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'loads the real model again after releasing it',
+    async () => {
+      const modelDir = await retrieveModel(EmbeddingModel.AllMiniLML6V2, resolveCacheDir(), false);
+      const create = vi.fn(() => InferenceSession.create(join(modelDir, 'model.onnx')));
+      const shared = new SharedSession(create, 10);
+      const names = () => shared.use(async (session) => (session as InferenceSession).inputNames);
+      const first = await names();
+      await new Promise((resolve) => { setTimeout(resolve, 100); });
+      expect(await names()).toEqual(first);
+      expect(create).toHaveBeenCalledTimes(2);
     },
     TEST_TIMEOUT_MS,
   );

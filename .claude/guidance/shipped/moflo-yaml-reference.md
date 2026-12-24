@@ -47,6 +47,7 @@ auto_index:
   code_map: true                  # Run flo-codemap (code index)
   tests: true                     # Run flo-testmap (which tests cover which files)
   patterns: true                  # Index shared helpers and files that change together
+  reference: true                 # Index the docs of the packages the project depends on
 
 # Auto-meditate — distill durable session lessons into the learnings namespace
 auto_meditate:

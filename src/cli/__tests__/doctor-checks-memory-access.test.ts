@@ -252,7 +252,8 @@ describe('doctor-checks-memory-access', () => {
     // populated:ephemeral-purged catches.
     const leakedKey = `doctor-memprobe-swarm-agent-leaked-${Date.now()}`;
     const leakedNs = 'doctor-memprobe-swarm-agent';
-    await store.handler({ key: leakedKey, value: { sentinel: 'leak' }, namespace: leakedNs });
+    const stored = await store.handler({ key: leakedKey, value: { sentinel: 'leak' }, namespace: leakedNs });
+    expect(stored, `the synthetic leak must be stored: ${JSON.stringify(stored)}`).toMatchObject({ success: true });
 
     // Confirm it really landed (otherwise the test is vacuous).
     {

@@ -16,11 +16,11 @@ The moflo index is large and dense. Sizing as of 2026-05-16 on the moflo repo (s
 |-----------|---------|----------------|---------|
 | `code-map` | ~1,400 | Per-directory symbol tables (`dir:src/cli/services` lists ~430 symbols → defining files), per-file type/function summaries. A search also reads the code inside each file | "where is X defined", "which file does Y", "what's in directory Z" |
 | `guidance` | ~1,000 | RAG-chunked `.claude/guidance/**/*.md` — every chunk starts with `# Document › Section` and has nav crumbs (parent doc, prev/next/siblings) | Project rules, decision context, "how should I…" docs |
-| `patterns` | ~970 | Per-file pattern entries, aggregate stats ("middleware: 16 occurrences"), narrative fix-patterns (`pattern:swarm-dir-recreation-fix-1168`) | "what's our pattern for X", recurring fix shapes, conventions |
+| `patterns` | ~100 | Helpers that three or more files share (`pattern:helper:*`), files that usually change together (`pattern:together:*`), and patterns saved with `memory_store` | "do we already have X", "what else must I change", conventions |
 | `tests` | ~850 | `test-file:` entries per test, plus `test-map:<production path>` reverse-index ("2 test files cover this") | "what tests cover module X", test inventory, coverage gaps |
 | `learnings` | grows over time | Incident narratives keyed by issue/PR (`1145-daemon-port-collision-fix`) | Error → fix recall, "did we hit this before", post-mortems |
 
-`code-map` and `tests` are auto-indexed from the source tree. `guidance` is auto-indexed from `.claude/guidance/**`. `patterns` mixes auto-mined heuristics with narratives stored via `memory_store`. `learnings` is curated — store with `mcp__moflo__memory_store` when you finish a non-trivial debug.
+`code-map` and `tests` are auto-indexed from the source tree. `guidance` is auto-indexed from `.claude/guidance/**`. `patterns` is auto-indexed from the source tree and git history, and reindexing keeps the entries you store there with `memory_store`. `learnings` is curated — store with `mcp__moflo__memory_store` when you finish a non-trivial debug.
 
 ---
 

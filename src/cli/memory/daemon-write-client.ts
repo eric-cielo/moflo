@@ -11,7 +11,8 @@
  *
  * Contract — every function in this module:
  *   - Never throws. Outcomes are reported via the result envelope.
- *   - Returns within ≤100ms even if the daemon is dead/slow (HTTP timeout).
+ *   - Returns within ≤100ms if the daemon is dead. If it is only busy, a search or
+ *     store waits for it (see BUSY_WAIT_MS); everything else gives up after 100ms.
  *   - Caches daemon health for 5s to keep the hot path cheap.
  *   - Short-circuits without HTTP when:
  *       (a) `process.env.MOFLO_IS_DAEMON === '1'` (daemon's own process)
@@ -37,7 +38,9 @@
  * @module cli/memory/daemon-write-client
  */
 
+import { existsSync } from 'node:fs';
 import * as http from 'node:http';
+import { lockPath } from '../services/daemon-lock.js';
 import { resolveStateRoot } from '../services/project-root.js';
 import {
   resolveClientPort,
@@ -58,8 +61,18 @@ import {
  */
 const DEFAULT_DAEMON_PORT = LEGACY_DEFAULT_PORT;
 
-/** HTTP timeout for ALL daemon requests (probe + write). Bounds the worst-case CLI hang. */
+/** HTTP timeout for daemon requests that are cheap to do without the daemon. */
 const DAEMON_HTTP_TIMEOUT_MS = 100;
+
+/**
+ * How long a search or store waits for a daemon that is running but busy, such as
+ * while it reads a large store for the first search. Doing the work here instead
+ * takes as long, and leaves a second copy of the model and index in this process.
+ */
+const BUSY_WAIT_MS = 15_000;
+
+/** After waiting in vain, do not wait again for this long: the daemon is stuck. */
+const STUCK_COOLDOWN_MS = 60_000;
 
 /** Health-probe cache TTL. Probe at most once per 5s in either direction. */
 const HEALTH_CACHE_TTL_MS = 5_000;
@@ -167,7 +180,35 @@ export interface DaemonStats {
 // Module state — cached probes, never persisted
 // ============================================================================
 
-interface HealthCache { available: boolean; checkedAt: number; }
+interface HealthCache {
+  available: boolean;
+  checkedAt: number;
+  /** It accepted the connection but did not answer in time. */
+  busy?: boolean;
+}
+
+let busyWaitMs = BUSY_WAIT_MS;
+let stuckUntil = 0;
+
+/**
+ * When to give up on a request whose fallback would load the model and index here, or
+ * undefined for a quick one. The checks before the request count towards it too.
+ */
+function patientDeadline(): number | undefined {
+  // Without a lock file this project has no daemon, and whatever is on the port is not ours.
+  if (Date.now() < stuckUntil || !existsSync(lockPath(resolveStateRoot()))) return undefined;
+  return Date.now() + busyWaitMs;
+}
+
+/** What is left until `deadline`, or the usual limit without one. */
+function timeLeft(deadline: number | undefined): number {
+  return deadline === undefined ? DAEMON_HTTP_TIMEOUT_MS : Math.max(1, deadline - Date.now());
+}
+
+/** Test seam: a shorter wait. `_resetForTest` restores the real one. */
+export function _setBusyWaitForTest(ms: number): void {
+  busyWaitMs = ms;
+}
 
 let healthCache: HealthCache | null = null;
 let configCache: { daemonEnabled: boolean; checkedAt: number } | null = null;
@@ -178,6 +219,8 @@ let configCache: { daemonEnabled: boolean; checkedAt: number } | null = null;
  */
 export function _resetForTest(): void {
   healthCache = null;
+  busyWaitMs = BUSY_WAIT_MS;
+  stuckUntil = 0;
   configCache = null;
   identityCache = null;
   _portCache = null;
@@ -271,8 +314,10 @@ const _identityWarnedFor = new Set<number>();
  * Cache survives 5s in either direction — so a daemon that just came up
  * is missed for ≤5s, and a daemon that just died is incorrectly assumed
  * up for ≤5s. Caller falls back to direct write either way.
+ *
+ * With a `deadline` it also waits for a daemon that was busy at the last look.
  */
-export async function isDaemonAvailable(): Promise<boolean> {
+export async function isDaemonAvailable(deadline?: number): Promise<boolean> {
   // 1) In-daemon short-circuit — never probe ourselves.
   if (process.env.MOFLO_IS_DAEMON === '1') return false;
 
@@ -282,20 +327,16 @@ export async function isDaemonAvailable(): Promise<boolean> {
   // 3) Cached probe.
   const now = Date.now();
   if (healthCache && (now - healthCache.checkedAt) < HEALTH_CACHE_TTL_MS) {
-    return healthCache.available;
+    if (!healthCache.busy || deadline === undefined) return healthCache.available;
   }
 
   const port = getDaemonPort();
-  const reachable = await probeDaemonHealth(port);
-  if (!reachable) {
-    healthCache = { available: false, checkedAt: now };
-    return false;
-  }
-
+  const health = await probeDaemonHealth(port, timeLeft(deadline));
   // 4) Identity check — daemon reachable but is it OUR daemon?
-  const identityOk = await isDaemonIdentityMatch(port);
-  healthCache = { available: identityOk, checkedAt: now };
-  return identityOk;
+  const state = health === 'up' ? await checkDaemonIdentity(port, timeLeft(deadline)) : health;
+  healthCache = { available: state === 'ours', checkedAt: Date.now(), busy: state === 'busy' };
+  if (state === 'busy') noteTimeout(deadline);
+  return state === 'ours';
 }
 
 /**
@@ -315,7 +356,7 @@ export async function isDaemonAvailable(): Promise<boolean> {
  * return `true`. The lock-file port-discovery path is the primary
  * collision defence; identity check is the safety net.
  */
-async function isDaemonIdentityMatch(port: number): Promise<boolean> {
+async function checkDaemonIdentity(port: number, timeoutMs: number): Promise<'ours' | 'other' | 'busy'> {
   const now = Date.now();
   const ourProjectRoot = resolveStateRoot();
 
@@ -324,13 +365,14 @@ async function isDaemonIdentityMatch(port: number): Promise<boolean> {
     identityCache.ourProjectRoot === ourProjectRoot &&
     (now - identityCache.checkedAt) < HEALTH_CACHE_TTL_MS
   ) {
-    return identityCache.matches;
+    return identityCache.matches ? 'ours' : 'other';
   }
 
-  const probe = await probeDaemonHealthIdentity(port, DAEMON_HTTP_TIMEOUT_MS);
-  if (probe.kind === 'legacy' || probe.kind === 'unreachable') {
-    // No identity to compare — daemon either predates #1145 or the probe
-    // itself failed transport-side. Fall open: rely on port-discovery
+  const probe = await probeDaemonHealthIdentity(port, timeoutMs);
+  // No answer in time. Another project's daemon can be busy too, so do not guess.
+  if (probe.kind === 'unreachable' && !probe.answered) return 'busy';
+  if (probe.kind !== 'identity') {
+    // No identity to compare — the daemon predates #1145. Fall open: rely on port-discovery
     // (lock file + deterministic hash) as the primary defence. Only a
     // CONFIRMED mismatch blocks routing — that's the conservative safety
     // net that doesn't break upgraded-client-against-legacy-daemon.
@@ -342,7 +384,7 @@ async function isDaemonIdentityMatch(port: number): Promise<boolean> {
     // not block when the cluster is mid-upgrade. The CHANGELOG migration
     // window is the agreed remediation surface.
     identityCache = { matches: true, checkedAt: now, ourProjectRoot };
-    return true;
+    return 'ours';
   }
 
   const matches = normalizeProjectRoot(probe.projectRoot) === normalizeProjectRoot(ourProjectRoot);
@@ -363,27 +405,44 @@ async function isDaemonIdentityMatch(port: number): Promise<boolean> {
     );
   }
 
-  return matches;
+  return matches ? 'ours' : 'other';
 }
 
-function probeDaemonHealth(port: number): Promise<boolean> {
+/** Remember a daemon that did not answer even a patient caller. */
+function noteTimeout(deadline: number | undefined): void {
+  if (deadline !== undefined) stuckUntil = Date.now() + STUCK_COOLDOWN_MS;
+}
+
+function probeDaemonHealth(port: number, timeoutMs: number): Promise<'up' | 'busy' | 'down'> {
   return new Promise((resolve) => {
     let done = false;
-    const finish = (ok: boolean): void => {
+    const finish = (health: 'up' | 'busy' | 'down'): void => {
       if (done) return;
       done = true;
-      resolve(ok);
+      clearTimeout(connecting);
+      resolve(health);
     };
     const req = http.get(
-      { host: '127.0.0.1', port, path: '/api/status', timeout: DAEMON_HTTP_TIMEOUT_MS },
+      { host: '127.0.0.1', port, path: '/api/status', timeout: timeoutMs },
       (res) => {
         // Discard body; status code is enough.
         res.resume();
-        finish(res.statusCode === 200);
+        finish(res.statusCode === 200 ? 'up' : 'down');
       },
     );
-    req.on('error', () => finish(false));
-    req.on('timeout', () => { req.destroy(); finish(false); });
+    // A busy daemon still accepts connections at once, so only wait after connecting. With
+    // no daemon, Windows can take seconds to refuse. `setImmediate` lets a connection that
+    // came in while this process was itself busy be seen first.
+    let connected = false;
+    const connecting = setTimeout(() => setImmediate(() => {
+      if (!connected && !done) { finish('down'); req.destroy(); }
+    }), DAEMON_HTTP_TIMEOUT_MS);
+    req.on('socket', (socket) => {
+      if (socket.connecting) socket.once('connect', () => { connected = true; });
+      else connected = true;
+    });
+    req.on('error', () => finish('down'));
+    req.on('timeout', () => { finish(connected ? 'busy' : 'down'); req.destroy(); });
   });
 }
 
@@ -405,7 +464,8 @@ export async function tryDaemonStore(opts: {
   /** Per-row metadata forwarded to the daemon's `metadata` column (#1064). */
   metadata?: Record<string, unknown> | string;
 }): Promise<DaemonWriteResult> {
-  if (!(await isDaemonAvailable())) return { routed: false };
+  const deadline = patientDeadline();
+  if (!(await isDaemonAvailable(deadline))) return { routed: false };
   return postJson('/api/memory/store', {
     namespace: opts.namespace,
     key: opts.key,
@@ -413,7 +473,7 @@ export async function tryDaemonStore(opts: {
     tags: opts.tags,
     ttl: opts.ttl,
     metadata: opts.metadata,
-  });
+  }, deadline);
 }
 
 /**
@@ -462,7 +522,8 @@ export async function tryDaemonSearch(opts: {
   shown?: number;
   threshold?: number;
 }): Promise<DaemonReadResult<{ results: DaemonSearchHit[]; searchTime?: number; rowsRead?: number }>> {
-  if (!(await isDaemonAvailable())) return { routed: false };
+  const deadline = patientDeadline();
+  if (!(await isDaemonAvailable(deadline))) return { routed: false };
   return postReadJson<{ results: DaemonSearchHit[]; searchTime?: number; rowsRead?: number }>(
     '/api/memory/search',
     {
@@ -477,6 +538,7 @@ export async function tryDaemonSearch(opts: {
       searchTime: typeof data?.searchTime === 'number' ? data.searchTime : undefined,
       rowsRead: typeof data?.rowsRead === 'number' ? data.rowsRead : undefined,
     }),
+    deadline,
   );
 }
 
@@ -564,7 +626,7 @@ function parseEmbeddingField(value: unknown): { dimensions: number; model: strin
   return { dimensions: v.dimensions, model: v.model };
 }
 
-function postJson(path: string, body: unknown): Promise<DaemonWriteResult> {
+function postJson(path: string, body: unknown, deadline?: number): Promise<DaemonWriteResult> {
   return new Promise((resolve) => {
     let done = false;
     const finish = (result: DaemonWriteResult): void => {
@@ -591,7 +653,7 @@ function postJson(path: string, body: unknown): Promise<DaemonWriteResult> {
         port: getDaemonPort(),
         path,
         method: 'POST',
-        timeout: DAEMON_HTTP_TIMEOUT_MS,
+        timeout: timeLeft(deadline),
         headers: {
           'Content-Type': 'application/json',
           'Content-Length': Buffer.byteLength(payload),
@@ -637,7 +699,7 @@ function postJson(path: string, body: unknown): Promise<DaemonWriteResult> {
       },
     );
     req.on('error', () => finish({ routed: false }));
-    req.on('timeout', () => { req.destroy(); finish({ routed: false }); });
+    req.on('timeout', () => { noteTimeout(deadline); req.destroy(); finish({ routed: false }); });
     req.write(payload);
     req.end();
   });
@@ -645,7 +707,7 @@ function postJson(path: string, body: unknown): Promise<DaemonWriteResult> {
 
 /**
  * Generic JSON read-request that returns a daemon-read envelope. Never
- * throws, bounded by `DAEMON_HTTP_TIMEOUT_MS`, invalidates the health +
+ * throws, bounded by `deadline`, invalidates the health +
  * identity + port caches on any routed-failure (daemon-recycle covers).
  *
  * Failure-shape contract (#1101):
@@ -665,6 +727,7 @@ function requestReadJson<T>(
   // `data` is a JSON.parse boundary — typed `any` here mirrors JSON.parse's
   // own return type so callers can do safe optional-chaining narrowing.
   shape: (data: any) => T | null,
+  deadline?: number,
 ): Promise<DaemonReadResult<T>> {
   return new Promise((resolve) => {
     let done = false;
@@ -688,7 +751,7 @@ function requestReadJson<T>(
       : { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) };
 
     const req = http.request(
-      { host: '127.0.0.1', port: getDaemonPort(), path, method, timeout: DAEMON_HTTP_TIMEOUT_MS, headers },
+      { host: '127.0.0.1', port: getDaemonPort(), path, method, timeout: timeLeft(deadline), headers },
       (res) => {
         let buf = '';
         res.setEncoding('utf8');
@@ -711,7 +774,7 @@ function requestReadJson<T>(
       },
     );
     req.on('error', () => finish({ routed: false }));
-    req.on('timeout', () => { req.destroy(); finish({ routed: false }); });
+    req.on('timeout', () => { noteTimeout(deadline); req.destroy(); finish({ routed: false }); });
     if (payload !== undefined) req.write(payload);
     req.end();
   });
@@ -721,6 +784,7 @@ function postReadJson<T>(
   path: string,
   body: unknown,
   shape: (data: any) => T | null,
+  deadline?: number,
 ): Promise<DaemonReadResult<T>> {
-  return requestReadJson('POST', path, body, shape);
+  return requestReadJson('POST', path, body, shape, deadline);
 }
