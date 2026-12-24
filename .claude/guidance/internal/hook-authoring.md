@@ -12,11 +12,11 @@
 |------|------|--------------|
 | `gate-hook.mjs` | PreToolUse gate dispatcher — parses Claude Code's stdin JSON, delegates to `gate.cjs` | `Read`, `Glob`, `Grep`, `Bash`, etc. |
 | `gate.cjs` | Gate logic — memory-first, task-first, dangerous-command, PR safety | Invoked by `gate-hook.mjs` |
-| `hook-handler.cjs` | PostToolUse + Stop + Notification dispatcher | `Write`/`Edit`/`Agent`, session end, notifications |
+| `hook-handler.cjs` | PostToolUse + SessionEnd + Notification dispatcher | `Write`/`Edit`/`Agent`, session end, notifications |
 | `prompt-hook.mjs` | UserPromptSubmit handler | Each user prompt |
 | `subagent-start.cjs` | SubagentStart handler — bootstrap reminders | Subagent spawn |
 | `agent-tracker.cjs` | Records real agents in `.moflo/live-agents/` for `swarm_status` | Subagent spawn and finish |
-| `auto-memory-hook.mjs` | SessionStart `import` + Stop `sync` for the auto-memory directory | Session start, session end |
+| `auto-memory-hook.mjs` | SessionStart `import` + Stop `sync` for the auto-memory directory | Session start, after every reply |
 | `statusline.cjs` | Status-line renderer | Status-line refresh |
 | `intelligence.cjs` | Helper module loaded by gate.cjs (not a direct hook entry) | Internal |
 | `simplify-classify.cjs` | Helper module for the simplify gate | Internal |
@@ -34,13 +34,14 @@ Hooks fire from `.claude/settings.json`. Each event has a matcher and one or mor
 | Event | When | Typical helper |
 |-------|------|----------------|
 | `SessionStart` | Claude Code starts | `.claude/scripts/session-start-launcher.mjs`, `auto-memory-hook.mjs import` |
-| `UserPromptSubmit` | Each user prompt | `prompt-hook.mjs`, `gate-hook.mjs prompt-reminder` |
+| `UserPromptSubmit` | Each user prompt | `prompt-hook.mjs`, `gate-hook.mjs prompt-state-reset`, `meditate-capture.mjs meditate-detect` |
 | `PreToolUse` | Before any tool call | `gate-hook.mjs check-before-{scan,read}`, `gate-hook.mjs check-dangerous-command` |
 | `PostToolUse` | After any tool call | `hook-handler.cjs post-edit`, `gate-hook.mjs reset-edit-gates` |
 | `SubagentStart` | New subagent | `subagent-start.cjs`, `agent-tracker.cjs` |
 | `SubagentStop` | Subagent finished | `agent-tracker.cjs` |
 | `PreCompact` | Before context compaction | `gate.cjs compact-guidance` |
-| `Stop` | Session end | `hook-handler.cjs session-end`, `auto-memory-hook.mjs sync` |
+| `Stop` | After every reply | `auto-memory-hook.mjs sync`, `session-continuity.mjs capture`, `meditate-capture.mjs meditate-scrape` |
+| `SessionEnd` | Session ends, once | `hook-handler.cjs session-end` |
 | `Notification` | OS notification surface | `hook-handler.cjs notification` |
 
 **Matchers are regex on tool name.** `^(Write|Edit|MultiEdit)$` fires for those three only; `mcp__moflo__memory_` (no anchors) fires on any memory MCP tool. Quote anchors carefully — a missing `$` causes false positives that are hard to debug.

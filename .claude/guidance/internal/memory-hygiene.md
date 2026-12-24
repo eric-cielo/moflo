@@ -39,7 +39,7 @@ For each entry, classify into exactly one bucket:
 
 ### RETIRE: Status notes for resolved incidents
 
-A memory entry whose body opens with "RESOLVED in vX.Y.Z" or "Closed epic #N (date)" is a status note, not a rule. Retire it once the durable enforcement (CI smoke, drift guard, ESLint rule, code fix) is in place. The fix itself is the source of truth — re-stating it in memory adds noise.
+A memory entry whose body opens with "RESOLVED in vX.Y.Z" or "Closed epic #N (date)" is a status note, not a rule. Retire it once the durable enforcement (CI smoke, drift guard, lint rule, code fix) is in place. The fix itself is the source of truth — re-stating it in memory adds noise.
 
 ```markdown
 ## Retire example

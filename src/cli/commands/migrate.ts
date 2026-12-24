@@ -349,7 +349,7 @@ const breakingCommand: Command = {
       {
         category: 'API',
         changes: [
-          { change: 'Removed Deno support', from: 'Deno + Node.js', to: 'Node.js 20+ only' },
+          { change: 'Removed Deno support', from: 'Deno + Node.js', to: 'Node.js 22+ only' },
           { change: 'Event system changed', from: 'EventEmitter', to: 'Event sourcing' },
           { change: 'Coordination unified', from: 'Multiple coordinators', to: 'SwarmCoordinator' }
         ]

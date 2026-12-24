@@ -13,12 +13,12 @@
 | Namespace | When to search | What it returns |
 |-----------|---------------|-----------------|
 | `guidance` | always | Guidance docs, coding rules, domain context |
-| `patterns` | always | Learned patterns from previous task execution |
+| `patterns` | always | Helpers that several files share, files that usually change together, and patterns saved in earlier sessions |
 | `learnings` | always | User-directed decisions + distilled insights (post-mortems, gotchas, lessons learned) |
 | `code-map` | navigating code | Project overviews, directory contents, type-to-file mappings |
 | `tests` | test/coverage queries | Indexed test inventory — pinpoint specs and coverage for a given function/module |
 
-**Always search `patterns` and `learnings` alongside `guidance`.** Patterns hold solutions to already-solved problems; learnings hold incident insights and standing decisions. Skipping either repeats past mistakes or violates user-stated decisions.
+**Always search `patterns` and `learnings` alongside `guidance`.** Patterns show which helper to reuse and which files to change together; learnings hold incident insights and standing decisions. Skipping either repeats past mistakes or violates user-stated decisions.
 
 **Search `code-map` BEFORE Glob/Grep** for navigation — it's faster and returns structured results including file-level type mappings.
 

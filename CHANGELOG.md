@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — the healer accepted Node versions moflo does not support
+
+- **moflo now requires Node 22.13**, the first version with SQLite on by default. `package.json` allowed any
+  Node 22, but earlier ones could not run a single command. If `npm install` warns about this, update Node.
+- **On an older Node, every `flo` command says which version it needs** instead of stopping with
+  `No such built-in module: node:sqlite`.
+- **`flo healer` checks for the same version.** It passed Node 20 and 21, and suggested installing 20.
+- **`flo github ci` writes workflows that use Node 22** instead of 20. Workflows you already have are not changed.
+- **The Docker sandbox image runs Node 22** instead of 20. Run `docker pull ghcr.io/eric-cielo/moflo-sandbox:latest`
+  to replace a copy you already have.
+- **The README and guidance describe the current version**: background jobs use your own model, what the
+  `patterns` namespace holds, and which hooks run. The guidance no longer names a command that does not exist.
+
 ### Fixed — moflo no longer picks the model for you
 
 - **Auto-meditate runs on the model you chose in Claude Code.** It was fixed to an old version of Haiku.

@@ -3,8 +3,8 @@
 # Pre-installs Claude Code CLI and GitHub CLI so spell steps that invoke
 # `claude -p` or `gh` work inside Docker sandboxing on Windows.
 #
-# Base: node:20-bookworm (Debian 12) — same as the previous default image,
-# so git, npm, and common POSIX tools are already present.
+# Base: node:22-bookworm (Debian 12), the oldest Node.js moflo supports.
+# git, npm, and common POSIX tools are already present.
 #
 # Published to: ghcr.io/eric-cielo/moflo-sandbox
 #
@@ -17,7 +17,7 @@
 #     docker build -t ghcr.io/eric-cielo/moflo-sandbox:latest docker/sandbox/
 #     docker push ghcr.io/eric-cielo/moflo-sandbox:latest
 
-FROM node:20-bookworm
+FROM node:22-bookworm
 
 # ── GitHub CLI ────────────────────────────────────────────────────────────
 # https://github.com/cli/cli/blob/trunk/docs/install_linux.md
@@ -41,7 +41,7 @@ RUN npm install -g @anthropic-ai/claude-code
 RUN claude --version && gh --version && git --version
 
 # ── Non-root runtime user ────────────────────────────────────────────────
-# node:20-bookworm ships a `node` user (uid 1000). Claude Code CLI refuses
+# node:22-bookworm ships a `node` user (uid 1000). Claude Code CLI refuses
 # to run as root when --dangerously-skip-permissions is set, so switch
 # before ENTRYPOINT. Pre-create /workspace and tool-home subdirs so
 # bind-mounts land on node-owned paths instead of root-owned mountpoints.

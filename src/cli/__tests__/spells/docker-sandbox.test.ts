@@ -13,7 +13,7 @@ import type { StepCapability } from '../../spells/types/step-command.types.js';
 
 const PROJECT_ROOT = '/c/Users/tester/project';
 const HOME_DIR = '/c/Users/tester';
-const IMAGE = 'node:20-bookworm';
+const IMAGE = 'node:22-bookworm';
 
 function opts(extra: Record<string, unknown> = {}) {
   return { image: IMAGE, homeDir: HOME_DIR, ...extra } as const;

@@ -20,6 +20,17 @@ import './lib/suppress-sqlite-warning.mjs';
 
 import { randomUUID } from 'crypto';
 
+// Every command loads `node:sqlite`, so without it even `flo healer` would die
+// on a raw module error before its own Node.js check could run.
+try {
+  await import('node:sqlite');
+} catch (error) {
+  if (error?.code !== 'ERR_UNKNOWN_BUILTIN_MODULE') throw error;
+  console.error(`moflo needs Node.js 22.13 or later. You are running ${process.version}.`);
+  console.error('Install a newer version from https://nodejs.org, or run: nvm install 22 && nvm use 22');
+  process.exit(1);
+}
+
 // Check if we should run in MCP server mode
 // Conditions:
 //   1. stdin is being piped AND no CLI arguments provided (auto-detect)

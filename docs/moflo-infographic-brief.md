@@ -33,17 +33,18 @@ MoFlo is a self-contained toolkit that plugs into Anthropic's Claude Code and up
 
 ### 1. 🧠 Semantic Memory
 **Hook:** *Store knowledge once, search it by meaning forever.*
-A local SQLite database (Node 22's built-in `node:sqlite` — zero native dependencies) holds knowledge as **384-dimensional neural embeddings** (`all-MiniLM-L6-v2`). Search uses cosine similarity, so Claude retrieves the most *relevant* chunks — not keyword matches.
-- **Key numbers:** 384-dim embeddings · **HNSW** approximate-nearest-neighbor index — the same class of algorithm production vector databases use, which stays fast as the store grows (a linear keyword scan slows down with every entry added).
+A local SQLite database (Node 22's built-in `node:sqlite` — zero native dependencies) holds knowledge as **384-dimensional neural embeddings** (`all-MiniLM-L6-v2`). Search compares both meaning and words, so Claude finds the most *relevant* chunks and exact names too.
+- **Key numbers:** 384-dim embeddings · an index kept in memory, so a search rereads only what changed.
 - **Namespaces:** `guidance`, `code-map`, `tests`, `patterns`, `learnings`, `knowledge`.
 - **Command:** `flo memory search -q "auth patterns"` / MCP tool `memory_search`.
 
 ### 2. 📚 Auto-Indexing (zero-touch knowledge)
 **Hook:** *Your project is searchable by meaning before you type a word.*
-On **every session start**, MoFlo indexes three content types in the background — no manual step:
+On **every session start**, MoFlo indexes four content types in the background — no manual step:
 - **Guidance** → chunks your markdown docs (`.claude/guidance/`, `docs/`) into searchable embeddings.
-- **Code map** → structural index of exports, classes, functions, types → answers "where does X live?" without Glob/Grep.
+- **Code map** → exports, classes, functions, types, and the code inside each file → answers "where does X live?" without Glob/Grep.
 - **Tests** → maps test files back to source → answers "what tests cover X?"
+- **Patterns** → helpers that several files share, and files that usually change together
 - **Key trait:** **Incremental & lazy** — only changed files re-process. First run: 1–few minutes on a big repo; every run after typically **under a second**.
 
 ### 3. 🚦 The Gate System (enforcement, not suggestions)
@@ -61,7 +62,7 @@ Claude Code hooks fire on every tool call and create a feedback loop that blocks
 **Hook:** *Every hard-won lesson becomes durable, searchable memory.*
 Lessons — reusable patterns, gotchas, decisions + rationale — land in the `learnings` namespace, embedded and semantically searchable in every future session. Two paths:
 - **`/meditate`** — deliberate, curated retrospective you trigger at end of work.
-- **Auto-meditate** — always-on background pass that distills durable lessons automatically (ships on by default, reuses your existing session, no extra API key).
+- **Auto-meditate** — always-on background pass that distills durable lessons automatically (ships on by default, runs on your own model, no extra API key).
 
 ### 5. 🤖 Full Learning Stack (wired up out of the box)
 **Hook:** *A real adaptive-learning engine — local, no GPU, no API keys.*
@@ -70,13 +71,13 @@ All configured and functional from `flo init`:
 - **MicroLoRA** — lightweight rank-2 weight adaptations from successful patterns (fine-grained adaptation without full retraining).
 - **EWC++** (Elastic Weight Consolidation) — prevents catastrophic forgetting across sessions.
 - **ReasoningBank** — learned patterns, searchable by meaning.
-- **HNSW** vector search + **trajectory persistence** across sessions.
+- **Fast in-memory search** + **trajectory persistence** across sessions.
 
 ### 6. ⚡ The `flo` CLI + Semantic Search
 **Hook:** *One command wires it all up; the rest runs itself.*
 - **`flo init`** — scans your project, detects guidance/code/test dirs and languages, generates `moflo.yaml`, hooks, the `/flo` skill, and a CLAUDE.md section. One-time setup.
 - **`flo-search`** — semantic search CLI.
-- **`flo healer`** (alias `flo doctor`) — **38 parallel health checks**; `--fix` auto-repairs (memory DB, daemon, config, MCP, zombie processes).
+- **`flo healer`** (alias `flo doctor`) — **about 50 parallel health checks**; `--fix` auto-repairs (memory DB, daemon, config, MCP, zombie processes).
 - **9 bin entries** ship with the npm package (`flo`, `moflo`, `flo-search`, `flo-codemap`, `flo-embeddings`, `flo-index`, `flo-testmap`, etc.).
 
 ### 7. ✨ Spells (declarative automations)
@@ -119,12 +120,12 @@ Beyond `/flo`, MoFlo ships slash-command skills usable in any project after `flo
 
 - **384** — embedding dimensions (`all-MiniLM-L6-v2`)
 - **9** — CLI bin entries shipped (verified in `package.json`)
-- **26** — hook bindings installed across **8** Claude Code lifecycle events
-- **38** — parallel health checks in `flo healer`
+- **36** — hook bindings installed across **10** Claude Code lifecycle events
+- **~50** — parallel health checks in `flo healer`
 - **100+** — MCP tools exposed (schemas deferred by default to save context)
 - **4** — context-depletion brackets (FRESH → MODERATE → DEPLETED → CRITICAL)
 - **~340 MB / ~150 MB** — disk reclaimed on Linux / Windows by the postinstall runtime trim (the prune script measures and logs the actual bytes reclaimed)
-- **3** — indexed content types (guidance, code map, tests) · **3** OS sandbox tiers (Docker / bwrap / sandbox-exec)
+- **4** — indexed content types (guidance, code map, tests, patterns) · **3** OS sandbox tiers (Docker / bwrap / sandbox-exec)
 
 ## The two-layer mental model (great as a diagram)
 
@@ -159,20 +160,20 @@ Accuracy was prioritized over marketing. Every claim here is grounded as follows
 **Code-verified — safe to state as fact:**
 - **384-dim embeddings** (`all-MiniLM-L6-v2`) — used throughout `src/cli/memory` and `embeddings`.
 - **9 CLI bin entries** — counted directly from `package.json`.
-- **26 hook bindings / 8 lifecycle events** — asserted by `verify-exports.test.ts`.
+- **36 hook bindings / 10 lifecycle events** — counted from the `.claude/settings.json` that `flo init` writes.
 - **~340 MB (Linux) / ~150 MB (Windows) prune** — the postinstall script (`scripts/prune-native-binaries.mjs`) actually walks the tree and logs bytes reclaimed; the MB figures are its design estimate, and the *mechanism* is real.
-- **4 context brackets, 3 sandbox tiers, 3 indexed content types** — enumerable in code/docs.
+- **4 context brackets, 3 sandbox tiers, 4 indexed content types** — enumerable in code/docs.
 
 **Documentation claims — plausible but not independently benchmarked; state as "documented" not "measured":**
-- **38 health checks** — from the README; countable in principle, not re-counted here.
-- **MCP tool count** — the README says "80+", an internal guidance doc says "~125". They disagree, so the graphic uses the conservative "100+". Don't cite a precise number.
+- **About 50 health checks** — 51 in `flo healer --json` on 4.14.4. The number changes between releases, so don't cite an exact one.
+- **MCP tool count** — 115 on 4.14.4, not counting 7 retired names. The number changes between releases, so use "100+".
 
 **DELIBERATELY OMITTED — unverified inherited vendor claims (do NOT add these to the graphic):**
 - **"150×–12,500× faster search"** — a hardcoded constant repeated across the codebase, inherited from the upstream AgentDB/RuVector (Ruflo/Claude Flow) lineage. **No benchmark in the repo produces or verifies it**, and one code path literally flags it `verified: false, evidence: null`. Removed.
 - **MicroLoRA "~1µs per adapt"** — the README says ~1µs; an internal doc says "<100µs / 508k ops/sec". Contradictory, no backing benchmark. The specific figure was stripped; only the qualitative behavior is described.
 - **FlashAttention "2.49×–7.47×" and Int8 "3.92× memory reduction"** — same unverified upstream table. Not included.
 
-The honest, defensible framing for performance is *qualitative and algorithmic*: HNSW is approximate-nearest-neighbor search (the same class production vector DBs use) that stays fast as the index grows, versus a linear keyword scan that slows with every entry. That claim is true by construction and needs no benchmark.
+The honest, defensible framing for performance is *qualitative and algorithmic*: search keeps its index in memory and rereads only changed entries, instead of decoding the whole database each time. Search compares every entry, so don't claim it is approximate or that it scales sub-linearly.
 
 ## Tone & brand notes
 - Confident, developer-facing, no hype-for-hype's-sake. The differentiator is **local + automatic + enforced**, not "AI magic".

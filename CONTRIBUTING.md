@@ -25,7 +25,7 @@ Two consequences shape almost every contribution:
 
 ### Prerequisites
 
-- **Node.js >= 22** (MoFlo uses Node's built-in `node:sqlite`, so an older
+- **Node.js >= 22.13** (MoFlo uses Node's built-in `node:sqlite`, so an older
   Node will not work).
 - **npm** (ships with Node).
 - **git**.
@@ -45,7 +45,7 @@ npm run build
 | --- | --- |
 | `npm run build` | Compile TypeScript (`tsc`) to `dist/`. |
 | `npm test` | Run the test suite. |
-| `npm run lint` | Lint with ESLint (zero warnings allowed). |
+| `npm run lint` | Lint with oxlint (zero warnings allowed). |
 | `npm run test:smoke` | Run the consumer smoke harness (simulates a real install). |
 | `npm run dev` | Run the CLI from source in watch mode. |
 

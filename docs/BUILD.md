@@ -4,7 +4,7 @@ Canonical build instructions. Follow these exactly — no improvisation.
 
 ## Prerequisites
 
-- Node.js >= 20 (check: `node --version`)
+- Node.js >= 22.13 (check: `node --version`)
 - npm (comes with Node — no pnpm, no yarn, no bun)
 - TypeScript installed at project root (`node_modules/typescript`)
 - OTP authenticator for npm publish

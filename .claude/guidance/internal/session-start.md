@@ -18,7 +18,7 @@ When anything runs, the launcher prints `moflo: <action> (<details>)` to stdout.
 
 ### 0. Headless skip
 
-If `CLAUDE_CODE_HEADLESS=true` is set in the environment, the launcher exits immediately. The moflo daemon spawns headless Claude processes (for indexing, pretraining, etc.); without this guard each spawned Claude would re-enter the launcher and fork the indexer chain on every daemon worker tick. ([#860](https://github.com/eric-cielo/moflo/issues/860).)
+If `CLAUDE_CODE_HEADLESS=true` is set in the environment, the launcher exits immediately. moflo spawns headless Claude processes (auto-meditate from the launcher, headless workers from the daemon); without this guard each one would re-enter the launcher and fork the indexer chain on every daemon worker tick. ([#860](https://github.com/eric-cielo/moflo/issues/860).)
 
 ### 0-pre. Drop stale upgrade-notice files
 
@@ -119,7 +119,7 @@ Everything between the sync block and the end of stage 3 is best-effort work tha
 
 ### 4. Spawn background tasks
 
-- `node bin/hooks.mjs session-start` is spawned detached + unref'd. That script starts the daemon, the indexer, the HNSW build, and the neural-pattern training. None of it blocks the session.
+- `node bin/hooks.mjs session-start` is spawned detached + unref'd. That script starts the daemon and the indexing chain (guidance → code map → tests → patterns → embeddings → HNSW sidecar). None of it blocks the session.
 - Migrations (`run-migrations.mjs`) consult `.moflo/migrations.json` and run any unmigrated steps synchronously, then announce completed migrations via `moflo:` mutation lines.
 
 ### 5. Exit

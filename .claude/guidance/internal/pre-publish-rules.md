@@ -68,8 +68,8 @@ If the trigger set is empty AND `--check=false`: the manual walk is skipped enti
 
 | Check | Why it's required | Pre-publish action |
 |-------|------------------|--------------------|
-| No hardcoded `\` separators or drive letters | Breaks on Linux | `npm run lint` (ESLint catches this) |
-| `path.join` / `path.resolve` not chained `'..', '..', '..'` | Source-vs-installed depths differ; `bin/` scripts run from `bin/` in dev and `.claude/scripts/` in consumers | ESLint rule from #782 |
+| No hardcoded `\` separators or drive letters | Breaks on Linux | `npm run lint` (oxlint catches this) |
+| `path.join` / `path.resolve` not chained `'..', '..', '..'` | Source-vs-installed depths differ; `bin/` scripts run from `bin/` in dev and `.claude/scripts/` in consumers | Lint rule from #782 |
 | `pathToFileURL()` for dynamic imports — never string-concatenated `file://` | Fails on Windows | Type check + lint |
 | `.split(/\r?\n/)` for file content reads | Windows-created files have `\r\n` | Manual review on diffs |
 | `os.homedir()` / `os.tmpdir()` — never raw `process.env.HOME` / `/tmp` | Platform-specific env vars | Manual review |
@@ -102,7 +102,7 @@ If the trigger set is empty AND `--check=false`: the manual walk is skipped enti
 The build and test commands run as the first three steps of `/publish`. Pre-publish:
 
 ```bash
-npm run lint       # ESLint, max-warnings 0
+npm run lint       # oxlint, max-warnings 0
 npm run build      # tsc, must exit 0
 npm test           # 0 failed test files (broken-window theory)
 ```
@@ -119,7 +119,7 @@ npx moflo doctor --strict
 
 Must exit 0. The `--strict` flag (from epic #781 #784) treats warnings as failures unless explicitly allow-listed via `--allow-warn <names>`. If a warning is environmentally legitimate (e.g., "Sandbox Tier" without Docker on a Windows dev box), allow-list it — never silence it globally.
 
-The doctor checks Node version (≥20), Git, config validity, daemon status, memory database, API keys, MCP servers, disk space, TypeScript compile state, and `vector-stats.json` freshness.
+The doctor checks Node version (≥22), Git, config validity, daemon status, memory database, API keys, MCP servers, disk space, TypeScript compile state, and `vector-stats.json` freshness.
 
 ---
 
@@ -153,7 +153,7 @@ When you split, rename, or remove a shipped file, the consumer cleanup must work
 | Filesystem (consumer) | New shipped files are in `package.json` `files` glob | `npm pack --dry-run \| grep <new-file>` |
 | Filesystem (consumer) | Removed shipped files are pruned via launcher manifest diff (Section 3) and Section 3b marker prune | `internal/guidance-sync.md` Layer 1 |
 | DB (consumer) | Indexer's `cleanStaleEntries` prunes orphan `doc-*` keys | Live verify per `internal/guidance-sync.md` § Verification Recipe |
-| HNSW (consumer) | Phantom-skip filter at search time hides deleted IDs until next embedding round triggers rebuild | Documented gap (`internal/guidance-sync.md`) |
+| Search index (consumer) | The in-memory index rereads changed rows, and the HNSW sidecar drops deleted ones on the next indexing run | `internal/guidance-sync.md` Layer 3 |
 
 **No information loss rule**: if you delete or move content, audit the original sections against destinations to confirm every piece has a home. Bullet-by-bullet, not section-by-section. (This is what we did for the core-guidance split — found the cross-platform bullets had no destination, merged them into `moflo-cross-platform.md`.)
 
@@ -164,7 +164,7 @@ When you split, rename, or remove a shipped file, the consumer cleanup must work
 `npm run lint` enforces the bulk of this; remaining manual checks:
 
 - No `console.log` debugging in shipped code (`shared/utils/error-detail.ts` is the standard error formatter)
-- No silent `catch {}` blocks — always log, re-throw, or return error details (`feedback_no_silent_failures`, ESLint rule from #785)
+- No silent `catch {}` blocks — always log, re-throw, or return error details (`feedback_no_silent_failures`, lint rule from #785)
 - No layered workarounds for symptoms that have a known root cause (`feedback_no_layered_workarounds`)
 - Files under 500 lines (`internal/coding-style.md`)
 - Internal paths use `mofloPath()`/`mofloUrl()` anchors (`feedback_path_safety_gates`)
