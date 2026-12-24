@@ -162,6 +162,9 @@ describe('#1326 the injected CLAUDE.md block', () => {
     // Not a style nit: the block is prepended to a file the consumer's agent
     // reads on every prompt, so growth here is a per-prompt tax on every
     // install. Raise this bound deliberately, never incidentally.
-    expect(block.split('\n').length).toBeLessThanOrEqual(45);
+    expect(block.split('\n').length).toBeLessThanOrEqual(30);
+    // Lines alone miss growth: one bullet can hold a paragraph. The block was
+    // 3,048 bytes before #1583; this holds it at least a third smaller.
+    expect(Buffer.byteLength(block, 'utf-8')).toBeLessThanOrEqual(2032);
   });
 });

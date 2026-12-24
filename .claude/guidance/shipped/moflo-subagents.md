@@ -9,10 +9,10 @@
 **Before reading any files or exploring code, search memory.** This is the bootstrap action — moflo's gates will block your `Glob`/`Grep`/`Read` calls until you do.
 
 ```
-mcp__moflo__memory_search   query: "[describe your task]"   namespace: "guidance"
+mcp__moflo__memory_search   query: "[bare symbol or keyword]"   namespaces: ["guidance", "patterns", "learnings"]
 ```
 
-Run the search **at least three times** — once each against `guidance`, `patterns`, and `learnings`. Patterns hold prior solutions; learnings hold standing decisions and post-mortem insights. Skipping either repeats past mistakes. Add `code-map` when navigating code, `tests` when looking for test coverage.
+**Always cover `guidance`, `patterns`, and `learnings`**, in that one call. Patterns hold prior solutions; learnings hold standing decisions and post-mortem insights. Skipping either repeats past mistakes. Add `code-map` when navigating code, `tests` when looking for test coverage.
 
 CLI fallback when MCP is unavailable: `npx flo memory search --query "..." --namespace guidance --limit 5`.
 
@@ -20,7 +20,7 @@ The full namespace reference, query examples by domain, and tool catalog live in
 
 ### Traverse, don't bulk-retrieve
 
-Search hits carry a compact `navigation` crumb. For adjacent/sibling/hierarchical context, call `mcp__moflo__memory_get_neighbors` (one round-trip) instead of retrieving every hit. Full protocol: `.claude/guidance/moflo-memory-protocol.md`.
+Search hits carry a compact `navigation` crumb. For the text around a hit, pass `expand: "neighbors"` in the search call (cheapest); for a hit you already have, call `mcp__moflo__memory_get_neighbors`. Never retrieve every hit. Full protocol: `.claude/guidance/moflo-memory-protocol.md`.
 
 ---
 

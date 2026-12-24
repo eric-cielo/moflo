@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync } from 'child_process';
-import { readFileSync } from 'fs';
+import { readFileSync, unlinkSync } from 'fs';
 import { resolve } from 'path';
 
 // Read stdin JSON from Claude Code
@@ -58,17 +58,27 @@ try {
 
 // #867 — surface post-install restart notice. File is written by
 // scripts/post-install-notice.mjs and cleared by the SessionStart launcher
-// once the running moflo matches the file's version, so the file's
-// existence at prompt-time is itself the "still needs restart" signal.
+// at the next session start, so the file's existence at prompt-time is itself
+// the "still needs restart" signal.
+//
+// #1583 — hook stdout reaches Claude, not the user, so the notice has to ask for
+// the relay itself. A notice with no `version` (the launcher's nested-moflo one)
+// is not covered by that cleanup, so it is shown once and deleted here. Headless
+// runs have no user to relay to and must not use up the one showing.
 var restartNotice = '';
+var oneTimeNoticePath = '';
 try {
   var pendingPath = resolve(projectDir, '.moflo', 'restart-pending.json');
   var pending = JSON.parse(readFileSync(pendingPath, 'utf-8'));
-  if (pending && typeof pending.message === 'string' && pending.message.length > 0) {
-    restartNotice = pending.message;
+  if (!env.CLAUDE_CODE_HEADLESS && pending && typeof pending.message === 'string' && pending.message.length > 0) {
+    restartNotice = '[moflo] Relay this notice to the user word for word, unless you already have in this session:\n\n' + pending.message;
+    if (typeof pending.version !== 'string') oneTimeNoticePath = pendingPath;
   }
 } catch (e) { /* ENOENT or malformed — silent fast-path */ }
 
 var parts = [restartNotice, output.trim()].filter(Boolean);
 if (parts.length) process.stdout.write(parts.join('\n\n') + '\n');
+if (oneTimeNoticePath) {
+  try { unlinkSync(oneTimeNoticePath); } catch (e) { /* already gone, or locked: retried next prompt */ }
+}
 process.exit(0);

@@ -161,7 +161,7 @@ function errMessage(err) {
 // .moflo/". Consumers with pre-fix nested .moflo/ residue will see their
 // effective projectRoot move upward, orphaning sub-daemons and changing the
 // per-project daemon port hash. Write a one-time restart-pending.json so the
-// user (via Claude's CLAUDE.md surface-and-delete rule) sees the guidance and
+// user (via prompt-hook.mjs, which shows it once and deletes it) sees the guidance and
 // runs `flo doctor --fix -c nested-moflo` before the gate hooks start failing.
 //
 // Sentinel state-machine — re-arms after consolidation:
@@ -538,11 +538,16 @@ try {
   // own errors if the DB is still broken.
 }
 
-// ── 0d. Silently clear post-install restart notice when version is current (#867, #887) ─
+// ── 0d. Silently clear post-install restart notice at session start (#867, #887, #1583) ─
 // scripts/post-install-notice.mjs drops `.moflo/restart-pending.json` on every
 // `npm install moflo`. The UserPromptSubmit hook surfaces it on every prompt
 // until cleared, so this session only sees the message between install and
 // the FIRST restart that actually picks up the new bits.
+//
+// Any versioned notice goes, not just a matching one: this session loads whatever
+// is installed, so a notice naming another version (A installed by Claude, then B
+// from a plain terminal, which writes no notice) can never be satisfied by a
+// restart and would be relayed on every prompt.
 //
 // Cleanup is silent (#887): the user already saw + acted on the restart prompt
 // — surfacing a "cleared notice" line on the very next session reads like an
@@ -554,7 +559,7 @@ try {
   const pkgPath = resolve(projectRoot, 'node_modules/moflo/package.json');
   const pending = JSON.parse(readFileSync(pendingPath, 'utf-8'));
   const installedVersion = JSON.parse(readFileSync(pkgPath, 'utf-8')).version;
-  if (pending && typeof pending.version === 'string' && pending.version === installedVersion) {
+  if (pending && typeof pending.version === 'string' && installedVersion) {
     unlinkSync(pendingPath);
     try { unlinkSync(join(mofloDir(projectRoot), 'last-install-banner.json')); } catch { /* tracker may not exist */ }
   }

@@ -84,11 +84,11 @@ Default (when no config): `.claude/guidance`, `docs/guides`. Moflo also auto-ind
 
 All entry points auto-detect the stored model and generate matching query vectors.
 
-**MCP (preferred):** `mcp__moflo__memory_search` — `query`, `namespace`, `limit`, `threshold`.
+**MCP (preferred):** `mcp__moflo__memory_search` — `query`, `namespaces` (several in one call) or `namespace`, `expand: "neighbors"`, `limit`, `threshold` (default 0.5).
 
 **CLI (fallback):**
 ```bash
-npx flo memory search --query "your query" --namespace guidance --limit 5 --threshold 0.3
+npx flo memory search --query "your query" --namespace guidance --limit 5
 ```
 
 **Code map search.** When you need to find where a type, service, entity, or component lives, search `code-map` BEFORE Glob/Grep:

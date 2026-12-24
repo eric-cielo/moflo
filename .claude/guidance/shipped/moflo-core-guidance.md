@@ -125,7 +125,7 @@ For the full `moflo.yaml` schema, gate toggles, and sandbox config, see `.claude
 
 ### Before Starting Coding Tasks
 
-**MCP (preferred):** `mcp__moflo__memory_search` — `query: "[task keywords]"`, `namespace: "patterns"`.
+**MCP (preferred):** `mcp__moflo__memory_search` — `query: "[task keywords]"`, `namespaces: ["guidance", "patterns", "learnings"]`.
 
 **CLI fallback:** `npx flo memory search --query '[task keywords]' --namespace patterns`.
 
@@ -222,6 +222,10 @@ See `.claude/guidance/moflo-memory-strategy.md` for memory-specific troubleshoot
 - `.claude/guidance/moflo-sdd.md` — Spec-Driven Development (`/flo -sd`/`-v`, `flo sdd`, verify-before-done gate, `sdd.default` / `gates.verify_before_done`)
 - `.claude/guidance/moflo-cli-reference.md` — CLI commands, agents, hooks, hive-mind, RuVector
 - `.claude/guidance/moflo-yaml-reference.md` — `moflo.yaml` schema, environment variables, `.mcp.json` setup
+- `.claude/guidance/moflo-agent-rules.md` — Universal agent rules: memory-first, git/PR conventions, file organization, build and test
+- `.claude/guidance/moflo-inline-fixes.md` — Fix small defects in the PR you are already in; when filing is justified
+- `.claude/guidance/moflo-memory-protocol.md` — Picking namespaces, querying, and traversing chunks, with worked examples
+- `.claude/guidance/moflo-task-icons.md` — ICON + [Role] format and icon map for `TaskCreate` and `Agent`
 - `.claude/guidance/moflo-subagents.md` — Subagents memory-first protocol and store patterns
 - `.claude/guidance/moflo-claude-swarm-cohesion.md` — Task & swarm coordination with TaskCreate/TaskUpdate
 - `.claude/guidance/moflo-memory-strategy.md` — Database schema, namespaces, search commands, RAG linking
