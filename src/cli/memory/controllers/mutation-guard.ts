@@ -39,6 +39,8 @@ export interface MutationToken {
 export interface ValidateResult {
   allowed: boolean;
   reason?: string;
+  /** Refused only for now: the same write is allowed once the last second has passed. */
+  rateLimited?: boolean;
   /**
    * Present iff `allowed` is true AND the operation is watched. Pass to
    * {@link MutationGuard.commit} after the write succeeds to record the
@@ -103,6 +105,7 @@ export class MutationGuard {
       if (inLastSecond >= this.opts.maxOpsPerSecond) {
         return {
           allowed: false,
+          rateLimited: true,
           reason: `rate limit exceeded for ${op} (${this.opts.maxOpsPerSecond}/s)`,
         };
       }

@@ -689,6 +689,19 @@ function readExistingVectorStats(rootDir: string): { vectorCount?: number; updat
   }
 }
 
+/** The counts in `vector-stats.json`, from the database. Throws when there is no table yet. */
+export function countVectors(db: any): { vectorCount: number; namespaces: number; missing: number } {
+  // execRows and not Statement.get(), which returns positional arrays here (#649).
+  const [active] = execRows(
+    db,
+    `SELECT COUNT(CASE WHEN embedding IS NOT NULL AND embedding != '' THEN 1 END) AS v, COUNT(DISTINCT namespace) AS n
+     FROM memory_entries WHERE status = 'active'`,
+  );
+  const missingSql = missingEmbeddingCountSql();
+  const [missing] = execRows(db, missingSql.sql, missingSql.params);
+  return { vectorCount: Number(active?.v ?? 0), namespaces: Number(active?.n ?? 0), missing: Number(missing?.c ?? 0) };
+}
+
 /**
  * Write vector-stats.json cache file used by the statusline. Runs
  * synchronously — only fires when the registry is already resolved, so
@@ -736,37 +749,18 @@ export function refreshVectorStatsCache(dbPathOverride?: string): void {
       return;
     }
 
-    let vectorCount = 0;
-    let namespaces = 0;
-    let missing = 0;
+    let counts = { vectorCount: 0, namespaces: 0, missing: 0 };
     let queriesSucceeded = false;
 
     try {
-      // sql.js Statement.get() returns positional arrays — read with execRows()
-      // (which wraps db.exec()) to get column-keyed objects. Pre-#649 these
-      // reads happened to never fire (the bridge embedder was always missing
-      // so bridgeStoreEntry never reached this call), and when fixed they
-      // would have clobbered vector-stats.json with zeros via .get().
-      const [countRow] = execRows(
-        ctx.db,
-        "SELECT COUNT(*) as c FROM memory_entries WHERE status = 'active' AND embedding IS NOT NULL",
-      );
-      vectorCount = Number(countRow?.c ?? 0);
-
-      const [nsRow] = execRows(
-        ctx.db,
-        "SELECT COUNT(DISTINCT namespace) as n FROM memory_entries WHERE status = 'active'",
-      );
-      namespaces = Number(nsRow?.n ?? 0);
-
-      const missingSql = missingEmbeddingCountSql();
-      const [missingRow] = execRows(ctx.db, missingSql.sql, missingSql.params);
-      missing = Number(missingRow?.c ?? 0);
+      counts = countVectors(ctx.db);
       queriesSucceeded = true;
     } catch {
       // Table may not exist yet — leave queriesSucceeded=false so the
       // anti-clobber guard below skips the write.
     }
+
+    const { vectorCount, namespaces, missing } = counts;
 
     // Anti-clobber guard (#639): if our queries failed OR returned all-zero
     // counts but a previous cache reports populated counts, leave the cache

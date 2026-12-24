@@ -269,6 +269,10 @@ async function cacheInvalidate(registry: any, cacheKey: string): Promise<void> {
  */
 type GuardCommit = { guard: any; token: any } | null;
 
+/** Longest a store waits for the rate limit. */
+const STORE_TURN_WAIT_MS = 10_000;
+const STORE_TURN_POLL_MS = 50;
+
 async function guardValidate(
   registry: any,
   operation: string,
@@ -277,7 +281,17 @@ async function guardValidate(
 ): Promise<{ allowed: boolean; reason?: string; commit: GuardCommit }> {
   const guard = registry.get('mutationGuard');
   if (!guard) return { allowed: true, commit: null };
-  const result = guard.validate({ operation, params, timestamp: Date.now(), bypassDedupe: options?.bypassDedupe });
+  const check = () => guard.validate({ operation, params, timestamp: Date.now(), bypassDedupe: options?.bypassDedupe });
+  let result = check();
+  // A store over the limit waits its turn: refusing it would lose entries from an import.
+  // The daemon refuses at once, and the caller then stores the entry itself. Were it to
+  // wait, a caller that gave up would store it too, and the late one could undo a newer write.
+  const giveUpAt = Date.now() + STORE_TURN_WAIT_MS;
+  const waits = operation === 'store' && process.env.MOFLO_IS_DAEMON !== '1';
+  while (waits && result?.rateLimited && Date.now() < giveUpAt) {
+    await new Promise((resolve) => { setTimeout(resolve, STORE_TURN_POLL_MS); });
+    result = check();
+  }
   const allowed = result?.allowed === true;
   return {
     allowed,

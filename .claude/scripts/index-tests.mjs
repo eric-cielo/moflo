@@ -651,7 +651,10 @@ async function main() {
   // session.
   log('Writing to memory database...');
   const db = await getDb();
-  const counts = applyIncrementalChunks(db, NAMESPACE, allChunks);
+  const counts = applyIncrementalChunks(db, NAMESPACE, allChunks, {
+    // Only rows written here may be removed: people save their own entries here too.
+    tagPattern: /"test-(?:file|map|dir)"/,
+  });
   if (counts.inserted + counts.updated + counts.removed > 0) {
     saveDb(db);
   }

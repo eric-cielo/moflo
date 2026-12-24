@@ -257,11 +257,12 @@ function buildStepPlan() {
   consider('guidance-index', 'guidance', 'index-guidance.mjs', 'flo-index',   ['--no-embeddings']);
   consider('code-map',       'code_map', 'generate-code-map.mjs', 'flo-codemap', ['--no-embeddings'], 180_000);
   consider('test-index',     'tests',    'index-tests.mjs',    'flo-testmap', ['--no-embeddings']);
-  consider('patterns-index', 'patterns', 'index-patterns.mjs', 'flo-patterns', []);
-  consider('reference-index', 'reference', 'index-reference.mjs', 'flo-reference', []);
+  consider('patterns-index', 'patterns', 'index-patterns.mjs', 'flo-patterns', ['--no-embeddings']);
+  consider('reference-index', 'reference', 'index-reference.mjs', 'flo-reference', ['--no-embeddings']);
 
-  // build-embeddings runs fastembed → thread-capped to keep CPU usable.
-  consider('build-embeddings', null, 'build-embeddings.mjs', 'flo-embeddings', [], 300_000, ONNX_THREAD_CAP);
+  // build-embeddings runs fastembed → thread-capped to keep CPU usable. It does every
+  // namespace, and a first index of a large project takes more than five minutes.
+  consider('build-embeddings', null, 'build-embeddings.mjs', 'flo-embeddings', [], 900_000, ONNX_THREAD_CAP);
 
   // HNSW MUST run last (after all DB writes are committed, #81). Same thread
   // cap — rebuild-index loads fastembed for stats lookups.

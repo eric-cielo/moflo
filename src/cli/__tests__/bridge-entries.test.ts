@@ -196,6 +196,32 @@ describe('bridgeStoreEntry — UPSERT contract (#962)', () => {
   });
 });
 
+describe('bridgeStoreEntry — many stores at once', () => {
+  it('waits for its turn over the 50-a-second limit instead of losing the entry', async () => {
+    setBridgeEmbedderForTest(new StubEmbedder({ dimensions: 384 }));
+    const failed: string[] = [];
+    for (let i = 0; i < 120; i++) {
+      const result = await bridgeStoreEntry({ key: `k${i}`, value: `lesson ${i}`, namespace: 'test', dbPath });
+      if (!result?.success) failed.push(`k${i}: ${result?.error}`);
+    }
+    expect(failed).toEqual([]);
+    expect(await readRows("SELECT id FROM memory_entries WHERE namespace = 'test'")).toHaveLength(120);
+  }, 30_000);
+
+  it('is refused at once in the daemon, whose caller may have stopped waiting', async () => {
+    setBridgeEmbedderForTest(new StubEmbedder({ dimensions: 384 }));
+    vi.stubEnv('MOFLO_IS_DAEMON', '1');
+    try {
+      const store = (i: number) => bridgeStoreEntry({ key: `k${i}`, value: `lesson ${i}`, namespace: 'test', dbPath });
+      const results = [];
+      for (let i = 0; i < 120; i++) results.push(await store(i));
+      expect(results.some((r) => /rate limit/.test(r?.error ?? ''))).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
 describe('bridgeStoreEntry — opt-out path (#649)', () => {
   it("tags rows with 'none' when caller passes generateEmbeddingFlag=false", async () => {
     setBridgeEmbedderForTest(new StubEmbedder()); // present but won't be called

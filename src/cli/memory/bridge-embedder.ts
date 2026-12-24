@@ -411,10 +411,8 @@ export async function resolveBridgeEmbedding(
 }
 
 /**
- * Default chunk size for {@link bridgeEmbedAll}. fastembed processes a batch
- * serially under the hood, so the only thing a giant single call buys is
- * higher peak memory and worse error granularity. 256 keeps peak memory at
- * ~256 x 384 floats x 4B = 384 KiB while staying well above per-call overhead.
+ * Default chunk size for {@link bridgeEmbedAll}: how much work one failure loses. The
+ * model gets one text at a time whatever the size, so it does not affect memory.
  */
 export const BRIDGE_EMBED_CHUNK_SIZE = 256;
 

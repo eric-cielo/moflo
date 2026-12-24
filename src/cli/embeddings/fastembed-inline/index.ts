@@ -20,10 +20,11 @@
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { AddedToken, Tokenizer } from '@anush008/tokenizers';
+import { AddedToken, type Encoding, Tokenizer } from '@anush008/tokenizers';
 import { env as ortEnv, InferenceSession, Tensor } from 'onnxruntime-node';
 
 import { resolveCacheDir, retrieveModel, type DownloadDeps } from './model-loader.js';
+import { sharedSession, type Session, type SharedSession } from './shared-session.js';
 
 export const EmbeddingModel = {
   AllMiniLML6V2: 'fast-all-MiniLM-L6-v2',
@@ -64,16 +65,11 @@ function readJson<T>(path: string, label: string): T {
 }
 
 /**
- * Configure a `Tokenizer` instance to match fastembed-js's setup exactly:
- * truncation + padding to a single uniform `maxLength`, then merge in
- * special tokens declared by `special_tokens_map.json`.
- *
- * Truncation/padding to a fixed length means every batch produces tensors
- * of identical shape `[batch, maxLength]` — the embed loop relies on this.
+ * Configure a `Tokenizer` as fastembed-js does, but without its padding: cut long
+ * texts off at `maxLength`, and add the special tokens in `special_tokens_map.json`.
  */
 function loadTokenizer(modelDir: string, requestedMaxLength: number): Tokenizer {
-  const config = readJson<{ pad_token_id: number }>(join(modelDir, 'config.json'), 'config.json');
-  const tokenizerConfig = readJson<{ pad_token: string; model_max_length: number }>(
+  const tokenizerConfig = readJson<{ model_max_length: number }>(
     join(modelDir, 'tokenizer_config.json'),
     'tokenizer_config.json',
   );
@@ -87,11 +83,8 @@ function loadTokenizer(modelDir: string, requestedMaxLength: number): Tokenizer 
   // separate existsSync check needed.
   const tokenizer = Tokenizer.fromFile(join(modelDir, 'tokenizer.json'));
   tokenizer.setTruncation(maxLength);
-  tokenizer.setPadding({
-    maxLength,
-    padId: config.pad_token_id,
-    padToken: tokenizerConfig.pad_token,
-  });
+  // tokenizer.json can ask for padding itself.
+  tokenizer.disablePadding();
 
   for (const token of Object.values(tokensMap)) {
     if (typeof token === 'string') {
@@ -125,26 +118,25 @@ function l2NormalizeSlice(view: Float32Array): number[] {
   return out;
 }
 
-/**
- * Pack an array of `number[]` token sequences (one per text in a batch) into
- * the contiguous `BigInt64Array` ORT expects for `int64` tensors. Replaces
- * the per-element `BigInt()` map + `Array.from().flat()` chain that allocated
- * O(batch × paddedLen) intermediate arrays per embed call.
- */
-function packInt64Batch(rows: number[][], paddedLen: number): BigInt64Array {
-  const buf = new BigInt64Array(rows.length * paddedLen);
-  for (let r = 0; r < rows.length; r++) {
-    const row = rows[r];
-    const base = r * paddedLen;
-    for (let i = 0; i < paddedLen; i++) buf[base + i] = BigInt(row[i]);
-  }
-  return buf;
+function int64Row(values: number[]): Tensor {
+  return new Tensor('int64', BigInt64Array.from(values, BigInt), [1, values.length]);
+}
+
+async function embedOne(session: Session, text: Encoding): Promise<number[]> {
+  const output = await session.run({
+    input_ids: int64Row(text.getIds()),
+    attention_mask: int64Row(text.getAttentionMask()),
+    token_type_ids: int64Row(text.getTypeIds()),
+  });
+  const hidden = output.last_hidden_state;
+  // The CLS token comes first.
+  return l2NormalizeSlice((hidden.data as Float32Array).subarray(0, hidden.dims[2]));
 }
 
 export class FlagEmbedding {
   private constructor(
     private readonly tokenizer: Tokenizer,
-    private readonly session: InferenceSession,
+    private readonly session: SharedSession,
   ) {}
 
   static async init(
@@ -184,55 +176,34 @@ export class FlagEmbedding {
     // hidden. If a model upgrade ever lands alongside this, relax both to
     // warning once to scan the output.
     ortEnv.logLevel = 'error';
-    const session = await InferenceSession.create(modelPath, {
+    const session = sharedSession(modelPath, () => InferenceSession.create(modelPath, {
       executionProviders: ['cpu'],
       graphOptimizationLevel: 'all',
       logSeverityLevel: 3,
-    });
+    }));
+    // Load it now, so a damaged model fails here and not in the first search.
+    await session.use(async () => {});
     return new FlagEmbedding(tokenizer, session);
   }
 
   /**
-   * Yield batches of CLS-pooled, L2-normalized embeddings — one inner array
-   * per input text. Tokenizer pads every encoding to the same length, so the
-   * batch tensor shape is `[batchSize, paddedLen]` and the model output is
-   * `[batchSize, paddedLen, hiddenSize]`. The CLS token is position 0 of
-   * each row — extract via `data.subarray(b * seqLen * hiddenSize, … + hiddenSize)`.
+   * Yield CLS-pooled, L2-normalized embeddings, `batchSize` texts at a time.
    *
-   * Uses `encodeBatch` (single NAPI crossing per batch instead of `batchSize`)
-   * and packs the int64 tensors via pre-allocated `BigInt64Array` to avoid
-   * O(batch × paddedLen) per-element BigInt boxing on the hot path.
+   * The model gets one text at a time, without padding. The runtime keeps the
+   * largest working buffer it ever needed: 32 padded texts in one call left 2 GB
+   * behind, and were no faster. Padding was masked out, so the vectors are the same.
    */
   async *embed(
     textStrings: string[],
     batchSize = 256,
   ): AsyncGenerator<number[][], void, unknown> {
     for (let i = 0; i < textStrings.length; i += batchSize) {
-      const batch = textStrings.slice(i, i + batchSize);
-      const encoded = await this.tokenizer.encodeBatch(batch);
-
-      const ids = encoded.map((e) => e.getIds());
-      const masks = encoded.map((e) => e.getAttentionMask());
-      const typeIds = encoded.map((e) => e.getTypeIds());
-      const paddedLen = ids[0].length;
-      const dims: [number, number] = [batch.length, paddedLen];
-
-      const output = await this.session.run({
-        input_ids: new Tensor('int64', packInt64Batch(ids, paddedLen), dims),
-        attention_mask: new Tensor('int64', packInt64Batch(masks, paddedLen), dims),
-        token_type_ids: new Tensor('int64', packInt64Batch(typeIds, paddedLen), dims),
+      const encoded = await this.tokenizer.encodeBatch(textStrings.slice(i, i + batchSize));
+      yield await this.session.use(async (session) => {
+        const out: number[][] = [];
+        for (const text of encoded) out.push(await embedOne(session, text));
+        return out;
       });
-
-      const hidden = output.last_hidden_state;
-      const data = hidden.data as Float32Array;
-      const [, seqLen, hiddenSize] = hidden.dims as [number, number, number];
-
-      const out: number[][] = [];
-      for (let b = 0; b < batch.length; b++) {
-        const start = b * seqLen * hiddenSize;
-        out.push(l2NormalizeSlice(data.subarray(start, start + hiddenSize)));
-      }
-      yield out;
     }
   }
 

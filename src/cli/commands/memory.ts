@@ -1641,6 +1641,23 @@ const indexGuidanceCommand: Command = {
 // rebuild-index subcommand
 // ============================================================================
 
+/** How often `rebuild-index` looks again for rows without a vector. */
+const MAX_EMBED_PASSES = 5;
+
+/** Save the counts the status line shows. Returns how many entries still need a vector. */
+async function saveVectorCount(cwd: string): Promise<number> {
+  const { countVectors } = await import('../memory/bridge-core.js');
+  const { writeVectorStatsCache } = await import('../memory/entries-shared.js');
+  const { db, dbPath } = await openDb(cwd);
+  try {
+    const counts = countVectors(db);
+    writeVectorStatsCache(dbPath, counts);
+    return counts.missing;
+  } finally {
+    db.close();
+  }
+}
+
 const rebuildIndexCommand: Command = {
   name: 'rebuild-index',
   description: 'Regenerate embeddings for memory entries missing them (or all with --force)',
@@ -1689,23 +1706,23 @@ const rebuildIndexCommand: Command = {
     // "never embed", not "not embedded yet" (#1492).
     const { backfillExclusionSql } = await import('../memory/bridge-embedder.js');
     const exclusion = backfillExclusionSql();
-    let sql = `SELECT id, key, namespace, content FROM memory_entries WHERE status = 'active' ${exclusion.sql}`;
-    const params: string[] = [...exclusion.params];
-
-    if (!forceAll) {
-      sql += ` AND (embedding IS NULL OR embedding = '')`;
-    }
-    if (namespaceFilter) {
-      sql += ` AND namespace = ?`;
-      params.push(namespaceFilter);
-    }
-    sql += ` ORDER BY created_at DESC`;
-
-    const stmt = db.prepare(sql);
-    stmt.bind(params);
-    const entries: Array<{ id: string; key: string; namespace: string; content: string }> = [];
-    while (stmt.step()) entries.push(stmt.getAsObject() as any);
-    stmt.free();
+    type Entry = { id: string; key: string; namespace: string; content: string };
+    const selectEntries = (all: boolean): Entry[] => {
+      let sql = `SELECT id, key, namespace, content FROM memory_entries WHERE status = 'active' ${exclusion.sql}`;
+      const params: string[] = [...exclusion.params];
+      if (!all) sql += ` AND (embedding IS NULL OR embedding = '')`;
+      if (namespaceFilter) {
+        sql += ` AND namespace = ?`;
+        params.push(namespaceFilter);
+      }
+      const stmt = db.prepare(`${sql} ORDER BY created_at DESC`);
+      stmt.bind(params);
+      const rows: Entry[] = [];
+      while (stmt.step()) rows.push(stmt.getAsObject() as unknown as Entry);
+      stmt.free();
+      return rows;
+    };
+    let entries = selectEntries(forceAll);
 
     // Atomic write + post-condition check shared by both code paths below
     // (no-work-needed early return and post-embedding completion). Throws
@@ -1764,6 +1781,7 @@ const rebuildIndexCommand: Command = {
         if (fail) return fail;
       }
 
+      await saveVectorCount(cwd);
       return { success: true };
     }
 
@@ -1773,35 +1791,42 @@ const rebuildIndexCommand: Command = {
     const { generateEmbedding } = await import('../memory/memory-initializer.js');
 
     let embedded = 0;
-    let failed = 0;
+    const failedIds = new Set<string>();
     const startTime = Date.now();
 
-    for (let i = 0; i < entries.length; i++) {
-      const entry = entries[i];
-      try {
-        const text = entry.content.substring(0, 1500);
-        const { embedding, dimensions, model } = await generateEmbedding(text);
+    // An index run in another session can replace rows while this one embeds them, so
+    // look again for rows without a vector. The limit is for a run that never stops.
+    for (let pass = 1; entries.length > 0 && pass <= MAX_EMBED_PASSES; pass++) {
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        try {
+          const text = entry.content.substring(0, 1500);
+          const { embedding, dimensions, model } = await generateEmbedding(text);
 
-        db.run(
-          `UPDATE memory_entries SET embedding = ?, embedding_model = ?, embedding_dimensions = ?, updated_at = ? WHERE id = ?`,
-          [JSON.stringify(embedding), model, dimensions, Date.now(), entry.id]
-        );
-        embedded++;
+          db.run(
+            `UPDATE memory_entries SET embedding = ?, embedding_model = ?, embedding_dimensions = ?, updated_at = ? WHERE id = ?`,
+            [JSON.stringify(embedding), model, dimensions, Date.now(), entry.id]
+          );
+          if (db.getRowsModified() > 0) embedded++;
 
-        if (verbose && (i + 1) % 10 === 0) {
-          output.writeln(output.dim(`  Progress: ${i + 1}/${entries.length}`));
+          if (verbose && (i + 1) % 10 === 0) {
+            output.writeln(output.dim(`  Progress: ${i + 1}/${entries.length}`));
+          }
+        } catch (err: any) {
+          if (verbose) {
+            output.writeln(output.dim(`  Failed: ${entry.key}: ${err.message}`));
+          }
+          failedIds.add(entry.id);
         }
-      } catch (err: any) {
-        if (verbose) {
-          output.writeln(output.dim(`  Failed: ${entry.key}: ${err.message}`));
-        }
-        failed++;
+
+        // node:sqlite + WAL persists each db.run incrementally — the
+        // periodic batch flush sql.js needed here was the export-+-rewrite
+        // pattern Phase 5 (#1084) killed. No flush needed.
       }
-
-      // node:sqlite + WAL persists each db.run incrementally — the
-      // periodic batch flush sql.js needed here was the export-+-rewrite
-      // pattern Phase 5 (#1084) killed. No flush needed.
+      entries = selectEntries(false).filter((entry) => !failedIds.has(entry.id));
     }
+    const failed = failedIds.size;
+    const missing = failed + entries.length;
 
     const totalTime = ((Date.now() - startTime) / 1000).toFixed(1);
 
@@ -1824,6 +1849,9 @@ const rebuildIndexCommand: Command = {
     output.writeln(output.bold('Embedding Generation Complete'));
     output.writeln(`  Embedded:        ${embedded} entries`);
     output.writeln(`  Failed:          ${failed} entries`);
+    if (entries.length > 0) {
+      output.writeln(`  Still missing:   ${entries.length} entries, because another index run keeps adding them`);
+    }
     output.writeln(`  Time:            ${totalTime}s`);
     output.writeln(`  Total coverage:  ${withEmbed2}/${total2} entries`);
 
@@ -1835,7 +1863,9 @@ const rebuildIndexCommand: Command = {
       if (fail) return fail;
     }
 
-    return { success: failed === 0, exitCode: failed > 0 ? 1 : 0 };
+    await saveVectorCount(cwd);
+    if (missing > 0) return { success: false, exitCode: 1, message: `${missing} entries have no vector` };
+    return { success: true, exitCode: 0 };
   }
 };
 
@@ -1969,7 +1999,7 @@ const codeMapCommand: Command = {
 // refresh subcommand — reindex everything + vacuum
 const refreshCommand: Command = {
   name: 'refresh',
-  description: 'Reindex all guidance and code, rebuild embeddings, clean up expired entries, and vacuum the database',
+  description: 'Reindex guidance, code, tests, patterns and library docs, rebuild embeddings, clean up expired entries, and vacuum the database',
   options: [
     {
       name: 'skip-guidance',
@@ -1999,7 +2029,7 @@ const refreshCommand: Command = {
   ],
   examples: [
     { command: 'flo memory refresh', description: 'Full reindex + vacuum' },
-    { command: 'flo memory refresh --skip-code-map', description: 'Reindex guidance only + vacuum' },
+    { command: 'flo memory refresh --skip-code-map', description: 'Reindex everything but the code map + vacuum' },
   ],
   action: async (ctx: CommandContext): Promise<CommandResult> => {
     const skipGuidance = ctx.flags.skipGuidance as boolean;
@@ -2042,7 +2072,7 @@ const refreshCommand: Command = {
     // Build a fake context with force flag for subcommand calls
     const forceCtx: CommandContext = {
       args: [],
-      // Step 3 embeds everything; a background run started here would compete with it.
+      // Step 4 embeds everything; a background run started here would compete with it.
       flags: { force: true, _: [], embeddings: false },
       cwd: ctx.cwd,
       interactive: false,
@@ -2064,7 +2094,18 @@ const refreshCommand: Command = {
       return codeMapCommand.action!(codeMapCtx) as Promise<CommandResult>;
     });
 
-    // Step 3: Rebuild embeddings
+    // Step 3: The other indexes a session start builds. moflo.yaml can turn each one off.
+    const { loadMofloConfig } = await import('../config/moflo-config.js');
+    const enabled = loadMofloConfig(findProjectRoot({ cwd: ctx.cwd })).auto_index;
+    for (const [name, wanted, bin, file] of [
+      ['Test Index', enabled.tests, 'flo-testmap', 'index-tests.mjs'],
+      ['Patterns', enabled.patterns, 'flo-patterns', 'index-patterns.mjs'],
+      ['Library Docs', enabled.reference, 'flo-reference', 'index-reference.mjs'],
+    ] as const) {
+      await runStep(name, !wanted, () => runIndexScript(ctx.cwd, bin, file, ['--force', '--no-embeddings']));
+    }
+
+    // Step 4: Rebuild embeddings
     await runStep('Rebuild Embeddings', false, async () => {
       const rebuildCtx: CommandContext = {
         args: [],
@@ -2075,7 +2116,7 @@ const refreshCommand: Command = {
       return rebuildIndexCommand.action!(rebuildCtx) as Promise<CommandResult>;
     });
 
-    // Step 4: Cleanup expired entries (direct SQL — avoids MCP dependency)
+    // Step 5: Cleanup expired entries (direct SQL — avoids MCP dependency)
     await runStep('Cleanup Expired', skipCleanup, async () => {
       const { db, dbPath } = await openDb(ctx.cwd);
       try {
@@ -2099,7 +2140,7 @@ const refreshCommand: Command = {
       }
     });
 
-    // Step 5: VACUUM the database
+    // Step 6: VACUUM the database
     await runStep('Vacuum Database', false, async () => {
       const { db, dbPath } = await openDb(ctx.cwd);
       try {
@@ -2110,6 +2151,14 @@ const refreshCommand: Command = {
         try { db.close(); } catch { /* ignore */ }
         throw err;
       }
+    });
+
+    // Last, because another index run may have added entries since they were embedded.
+    await runStep('Check Vectors', false, async () => {
+      const missing = await saveVectorCount(ctx.cwd);
+      if (missing === 0) return { success: true };
+      output.writeln(`  ${missing} entries have no vector. Run flo memory rebuild-index when no other session is indexing.`);
+      return { success: false, exitCode: 1 };
     });
 
     // Summary

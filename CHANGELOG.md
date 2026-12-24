@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — each session used over a gigabyte of memory
+
+- **A Claude Code session's moflo server now needs under 100 MB** while the daemon is running. With 25,000 entries,
+  two sessions and the daemon together went from 3.8 GB to 0.7 GB, and later searches took 0.2 seconds, not 0.6.
+- **Texts are embedded one at a time, without padding.** The model runtime keeps the largest buffer it ever needed,
+  so one batch of long texts left up to 2 GB behind. Embedding is also about twice as fast, and the vectors are the
+  same, so nothing is indexed again.
+- **A search or store waits for a daemon that is busy.** It gave up after 0.1 seconds and loaded its own copy of the
+  model and the index. If the daemon is not running, moflo still does the work itself at once.
+- **The model is loaded once per process**, and unloaded after five minutes without use.
+- **An import no longer loses entries.** moflo stores at most 50 entries a second and refused the rest, which
+  `flo memory import` hit when the file already had vectors. A store now waits its turn.
+
+### Fixed — `flo memory refresh` left things out
+
+- **It now also indexes tests, patterns and library docs**, as its help text said. Turn any of them off under
+  `auto_index` in `moflo.yaml`.
+- **It finds entries that another session replaced while it was running.** It used to report "Failed: 0" and leave them
+  without vectors. If any are still missing at the end, it says so and fails.
+- **Entries you saved in the `tests` or `reference` namespace are kept** when moflo indexes again, here and at session
+  start. They were deleted.
+- **The vector count in the status line is updated** by `flo memory refresh` and `flo memory rebuild-index`.
+- **Indexing at session start computes vectors in one process**, not up to three at once.
+
 ### Fixed — the healer accepted Node versions moflo does not support
 
 - **moflo now requires Node 22.13**, the first version with SQLite on by default. `package.json` allowed any

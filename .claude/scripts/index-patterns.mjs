@@ -14,6 +14,7 @@
  *   node node_modules/moflo/bin/index-patterns.mjs --force     # Full reindex
  *   node node_modules/moflo/bin/index-patterns.mjs --verbose   # Detailed logging
  *   node node_modules/moflo/bin/index-patterns.mjs --stats     # Print stats and exit
+ *   node node_modules/moflo/bin/index-patterns.mjs --no-embeddings  # Leave the vectors to a later step
  *   flo-patterns                                           # Via PATH
  */
 
@@ -45,6 +46,7 @@ const HASH_CACHE_PATH = resolve(projectRoot, MOFLO_DIR, 'patterns-hash.txt');
 
 const args = process.argv.slice(2);
 const force = args.includes('--force');
+const skipEmbeddings = args.includes('--no-embeddings');
 const verbose = args.includes('--verbose') || args.includes('-v');
 const statsOnly = args.includes('--stats');
 
@@ -209,7 +211,7 @@ async function main() {
     const embeddingScript = resolveMofloBin(
       projectRoot, 'flo-embeddings', 'build-embeddings.mjs', { includeDevFallback: true },
     );
-    if (embeddingScript) {
+    if (embeddingScript && !skipEmbeddings) {
       const pm = createProcessManager(projectRoot);
       const result = pm.spawn('node', [embeddingScript, '--namespace', NAMESPACE], `build-embeddings-${NAMESPACE}`);
       if (result.skipped) {
