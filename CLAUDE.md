@@ -120,37 +120,22 @@ Skip this and you'll either waste a session debugging code that isn't running, s
 
 ### FIRST ACTION ON EVERY PROMPT — AND EVERY TOPIC CHANGE: Search Memory
 
-Your first tool call MUST be `mcp__moflo__memory_search` — before any Glob/Grep/Read or read-like Bash (`cat`, `grep`, `node -e`). **Search again on every new subject, mid-prompt** — new symbol, area, subsystem, or sub-question. A long task is many searches, not one. Pick the namespace by question shape: `code-map` for "where is symbol X defined", `tests` for "what tests cover Y", `patterns` for "what's our pattern for Z", `guidance` for project rules, `learnings` for "did we hit this before". Pivot on the bare symbol/keyword (not a natural-language question), and judge a hit by its text, not by a fixed score. When the user says "remember this", call `mcp__moflo__memory_store` with namespace `learnings`.
+Your first tool call MUST be `mcp__moflo__memory_search`, before any Glob/Grep/Read or read-like Bash/PowerShell (`cat`, `grep`, `node -e`). Search again on every new symbol, area, or sub-question: no hook sees a topic change, so that one is on you.
 
-### Traverse chunks, don't bulk-retrieve
+- Search several namespaces in one call: `namespaces: ["guidance", "patterns", "learnings"]`. Add `code-map` to find where code lives, `tests` to find coverage.
+- Query the bare symbol or keyword, not a question. Judge a hit by its text, not its score.
+- For context around a chunk, pass `expand: "neighbors"` in the same call, or `memory_get_neighbors` for a hit you already have. NEVER `memory_retrieve` every hit; `Read` the source doc only when that is not enough. Protocol: `.claude/guidance/moflo-memory-protocol.md`
+- When the user says "remember this", call `mcp__moflo__memory_store` with namespace `learnings`.
 
-Search results carry a compact `navigation` crumb (parentDoc, prev/next, chunkTitle). For adjacent/sibling/hierarchical context use `mcp__moflo__memory_get_neighbors`; for full chunk content use `mcp__moflo__memory_retrieve`; `Read` the source doc only via `parentPath` when truly needed. Full protocol + worked examples per namespace: `.claude/guidance/moflo-memory-protocol.md`.
+### Working rules
 
-### Gates
+- **Blocking**: before `gh pr create`, run tests → `/flo-simplify` → `/verify`, with learnings stored. Under `/fl -s|-h`, call `swarm_init`/`hive-mind_init` before spawning agents.
+- **Advisory**: `TaskCreate` before every Agent tool call, in ICON+[Role] format: `.claude/guidance/moflo-task-icons.md`
+- Fix small defects in the PR you are already in; don't file them: `.claude/guidance/moflo-inline-fixes.md`
+- Prefer MCP tools (`mcp__moflo__*`) over the `flo` CLI. `flo doctor --fix` repairs the setup.
+- Monorepos: state lives in the root `.moflo/`. Never run `flo init` in a sub-workspace, or the MCP server and CLI bind to different daemons.
 
-- **Blocking** (hook exits non-zero): memory search before Glob/Grep/guidance Read and before read-like Bash/PowerShell commands; tests + `/flo-simplify` + learnings + `/verify` before `gh pr create`; `swarm_init`/`hive-mind_init` before Agent under `/fl -s|-h`.
-- **Advisory** (reminder only): `TaskCreate` before spawning the Agent tool, entries in ICON+[Role] format — see `.claude/guidance/moflo-task-icons.md`.
-- **Not enforced**: re-searching after a mid-prompt topic change — no hook sees the pivot. Do it anyway.
-
-### Tools
-
-Prefer MCP (`mcp__moflo__*` — memory, swarm, agent, task, hooks, hive-mind, neural) over the CLI. CLI binaries: `flo` (main), `flo-search` (semantic search), `flo doctor --fix` (heal). Full catalog: `.claude/guidance/moflo-core-guidance.md`.
-
-### After upgrading MoFlo
-
-After `npm install` touches moflo, check `.moflo/restart-pending.json` — if present, surface its `message` field to the user verbatim, then delete the file. (Claude Code only loads new hooks/MCP/launcher at session start.)
-
-### Monorepos
-
-Moflo state lives at the monorepo root `.moflo/` — never run `flo init` inside a sub-workspace of an existing moflo project, or the MCP server and CLI silently bind to different daemons.
-
-### Full Reference
-
-- Universal agent rules (memory protocol, git/PR conventions, file org, build/test): `.claude/guidance/moflo-agent-rules.md`
-- Fix small defects in the PR you are already in — don't file them: `.claude/guidance/moflo-inline-fixes.md`
-- Subagent spawn protocol: `.claude/guidance/moflo-subagents.md`
-- Task + swarm coordination: `.claude/guidance/moflo-claude-swarm-cohesion.md`
-- CLI, hooks, swarm, memory, moflo.yaml: `.claude/guidance/moflo-core-guidance.md`
+Full reference: `.claude/guidance/moflo-core-guidance.md`
 <!-- MOFLO:INJECTED:END -->
 
 ## ⚠ Editing guidance — read both rule sets first

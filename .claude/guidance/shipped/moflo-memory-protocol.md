@@ -1,6 +1,6 @@
 # MoFlo Memory Protocol — Pick Namespace, Query, Traverse
 
-**Purpose:** How to use moflo's chunked memory effectively. Memory indexes far more than user-feedback narratives: per-directory symbol tables, test-to-source reverse indexes, RAG-chunked guidance docs, code patterns, and incident learnings. Querying the wrong namespace — or asking the wrong shape of question — wastes the gate-enforced first search. Pick the namespace, pivot on the symbol, read the similarity score, traverse via neighbors.
+**Purpose:** How to use moflo's chunked memory effectively. Memory indexes far more than user-feedback narratives: per-directory symbol tables, test-to-source reverse indexes, RAG-chunked guidance docs, code patterns, and incident learnings. Querying the wrong namespace — or asking the wrong shape of question — wastes the gate-enforced first search. Pick the namespace, pivot on the symbol, judge hits by their text, traverse via neighbors.
 
 ## Rule (MUST)
 

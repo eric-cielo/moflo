@@ -1563,13 +1563,31 @@ describe('Init System', () => {
       expect(md).not.toContain('.claude/guidance/shipped/');
     });
 
-    it('should instruct Claude to read .moflo/restart-pending.json after upgrading', () => {
-      // #856 — npm suppresses postinstall stdout, so the running session can't
-      // hear the banner. Claude reads a file dropped by the postinstall script
-      // and surfaces it to the user.
+    it('leaves the restart notice to prompt-hook.mjs (#1583)', () => {
+      // The hook relays the notice and owns its cleanup; see
+      // tests/bin/prompt-hook-restart-notice.test.ts.
       const md = generateClaudeMd(DEFAULT_INIT_OPTIONS);
-      expect(md).toContain('restart-pending.json');
-      expect(md).toMatch(/npm install.*moflo|moflo.*npm install/);
+      expect(md).not.toContain('restart-pending.json');
+    });
+
+    it('states the rules no hook enforces (#1583)', () => {
+      const md = generateClaudeMd(DEFAULT_INIT_OPTIONS);
+      expect(md).toContain('namespaces: ["guidance", "patterns", "learnings"]');
+      expect(md).toContain('expand: "neighbors"');
+      expect(md).toContain('no hook sees a topic change');
+      expect(md).toContain('moflo-inline-fixes.md');
+      expect(md).toContain('Never run `flo init` in a sub-workspace');
+    });
+
+    it('core guidance links every doc the block used to list (#1583)', () => {
+      const core = fs.readFileSync(path.join(
+        path.dirname(fileURLToPath(import.meta.url)),
+        '..', '..', '..', '.claude', 'guidance', 'shipped', 'moflo-core-guidance.md',
+      ), 'utf-8');
+      const seeAlso = core.slice(core.indexOf('## See Also'));
+      for (const doc of ['agent-rules', 'inline-fixes', 'subagents', 'claude-swarm-cohesion', 'memory-protocol', 'task-icons']) {
+        expect(seeAlso).toContain(`.claude/guidance/moflo-${doc}.md`);
+      }
     });
 
     it('all templates should produce identical output', () => {

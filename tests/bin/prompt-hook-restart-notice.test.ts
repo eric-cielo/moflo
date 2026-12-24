@@ -1,8 +1,8 @@
 /**
  * #867 — UserPromptSubmit hook surfaces .moflo/restart-pending.json so the
  * user/Claude actually sees the "please restart" message between install and
- * the next session restart. Companion: launcher §0d clears the file once the
- * running moflo matches the file's version.
+ * the next session restart. Companion: launcher §0d clears the file at the
+ * next session start.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
@@ -22,10 +22,10 @@ describe('bin/prompt-hook.mjs — surface restart notice (#867)', () => {
     try { rmSync(root, { recursive: true, force: true }); } catch { /* Windows handle */ }
   });
 
-  function runHook(): string {
+  function runHook(extraEnv: Record<string, string> = {}): string {
     const result = spawnSync('node', [PROMPT_HOOK], {
       cwd: root,
-      env: { ...process.env, CLAUDE_PROJECT_DIR: root },
+      env: { ...process.env, CLAUDE_CODE_HEADLESS: '', CLAUDE_PROJECT_DIR: root, ...extraEnv },
       input: JSON.stringify({ user_prompt: 'hello' }),
       encoding: 'utf-8',
       timeout: 10_000,
@@ -42,7 +42,31 @@ describe('bin/prompt-hook.mjs — surface restart notice (#867)', () => {
         message: 'MoFlo 4.9.9 installed.\n\nPlease restart Claude Code.',
       }),
     );
+    const out = runHook();
+    expect(out).toContain('Please restart Claude Code');
+    // stdout reaches Claude, not the user, so the hook must ask for the relay.
+    expect(out).toMatch(/Relay this notice to the user/);
+  });
+
+  it('keeps a versioned notice for the launcher to clear (#1583)', () => {
+    const noticePath = join(root, '.moflo', 'restart-pending.json');
+    writeFileSync(noticePath, JSON.stringify({ version: '4.9.9', message: 'Please restart Claude Code.' }));
+    runHook();
+    expect(existsSync(noticePath)).toBe(true);
     expect(runHook()).toContain('Please restart Claude Code');
+  });
+
+  it('shows a notice without a version once, then deletes it (#1583)', () => {
+    // The launcher's nested-moflo notice. Version-match cleanup can never clear it.
+    const noticePath = join(root, '.moflo', 'restart-pending.json');
+    writeFileSync(noticePath, JSON.stringify({
+      schemaVersion: 1, kind: 'nested-moflo', message: 'Run flo doctor --fix -c nested-moflo',
+    }));
+    expect(runHook({ CLAUDE_CODE_HEADLESS: 'true' })).not.toContain('nested-moflo');
+    expect(existsSync(noticePath)).toBe(true);
+    expect(runHook()).toContain('nested-moflo');
+    expect(existsSync(noticePath)).toBe(false);
+    expect(runHook()).not.toContain('nested-moflo');
   });
 
   it('is silent when no restart-pending file exists', () => {
@@ -55,7 +79,7 @@ describe('bin/prompt-hook.mjs — surface restart notice (#867)', () => {
   });
 });
 
-describe('bin/session-start-launcher.mjs §0d — clear notice when version matches (#867)', () => {
+describe('bin/session-start-launcher.mjs §0d — clear notice at session start (#867)', () => {
   let root: string;
   beforeEach(() => {
     root = resolve(__dirname, '../../.testoutput/.test-launcher-867-clear-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8));
@@ -102,9 +126,19 @@ describe('bin/session-start-launcher.mjs §0d — clear notice when version matc
     expect(stderr).not.toMatch(/cleared post-install restart notice/);
   });
 
-  it('leaves restart-pending.json in place when the file version differs', () => {
+  it('clears a notice for a version that is no longer the installed one (#1583)', () => {
+    // A installed by Claude, then B from a plain terminal: no restart can match A.
     const noticePath = join(root, '.moflo', 'restart-pending.json');
-    writeFileSync(noticePath, JSON.stringify({ version: '4.9.10', message: 'restart please' }));
+    writeFileSync(noticePath, JSON.stringify({ version: '4.9.8', message: 'restart please' }));
+
+    runLauncher();
+
+    expect(existsSync(noticePath)).toBe(false);
+  });
+
+  it('leaves a notice without a version for prompt-hook to show (#1583)', () => {
+    const noticePath = join(root, '.moflo', 'restart-pending.json');
+    writeFileSync(noticePath, JSON.stringify({ kind: 'nested-moflo', message: 'consolidate' }));
 
     runLauncher();
 

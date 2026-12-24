@@ -30,7 +30,7 @@ Probes `.moflo/moflo.db` for `sqlite_autoindex_memory_entries_1` corruption and 
 
 ### 0d. Clear post-install restart notice
 
-If `.moflo/restart-pending.json` was written by `scripts/post-install-notice.mjs` after the last `npm install moflo` and the running version now matches the pending version, the file is removed. The user has restarted; the notice has done its job. ([#867](https://github.com/eric-cielo/moflo/issues/867).)
+If `.moflo/restart-pending.json` was written by `scripts/post-install-notice.mjs` after an `npm install moflo`, the file is removed, whichever version it names: this session loads whatever is installed. The user has restarted; the notice has done its job. A notice without a `version` (the nested-`.moflo/` one) is not touched here; `prompt-hook.mjs` shows it once and deletes it. ([#867](https://github.com/eric-cielo/moflo/issues/867).)
 
 ### 2. Reset workflow state
 

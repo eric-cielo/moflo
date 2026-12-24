@@ -18,7 +18,7 @@
 | `code-map` | navigating code | Project overviews, directory contents, type-to-file mappings |
 | `tests` | test/coverage queries | Indexed test inventory — pinpoint specs and coverage for a given function/module |
 
-**Always search `patterns` and `learnings` alongside `guidance`.** Patterns show which helper to reuse and which files to change together; learnings hold incident insights and standing decisions. Skipping either repeats past mistakes or violates user-stated decisions.
+**Always search `patterns` and `learnings` alongside `guidance`.** Patterns show which helper to reuse and which files to change together; learnings hold incident insights and standing decisions. Skipping either repeats past mistakes or violates user-stated decisions. Cover all three in ONE call: `namespaces: ["guidance", "patterns", "learnings"]`.
 
 **Search `code-map` BEFORE Glob/Grep** for navigation — it's faster and returns structured results including file-level type mappings.
 
@@ -30,7 +30,8 @@ Search returns chunked guidance with a compact `navigation` crumb (`parentDoc`, 
 
 | Want | Use |
 |------|-----|
-| Adjacent / sibling / hierarchical context | `mcp__moflo__memory_get_neighbors` |
+| Adjacent context while searching (cheapest) | `mcp__moflo__memory_search` with `expand: "neighbors"` |
+| Adjacent / sibling / hierarchical context for a hit you already have | `mcp__moflo__memory_get_neighbors` |
 | Full content of one chunk | `mcp__moflo__memory_retrieve` (returns full nav for further traversal) |
 | Whole source doc | `Read` `parentPath` from any chunk's nav |
 
@@ -49,7 +50,7 @@ Full protocol: `.claude/guidance/moflo-memory-protocol.md`. Don't retrieve every
 npx flo memory search --query "[describe your task]" --namespace guidance --limit 5
 ```
 
-Use results with score > 0.3. If no good results, fall back to reading project guidance docs directly.
+Judge a hit by its text, never by a fixed score. If no hit answers the question, re-query with a sharper keyword, then fall back to reading project guidance docs directly.
 
 ### Query Examples
 

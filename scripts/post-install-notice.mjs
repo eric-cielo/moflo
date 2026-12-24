@@ -16,16 +16,16 @@
  *
  * Fix:
  *   This script drops `<project>/.moflo/restart-pending.json` on every
- *   relevant install. Claude is instructed (via the moflo CLAUDE.md
- *   injection) to read + surface + delete the file after running
- *   `npm install moflo@*`. No reliance on npm cooperating with stdout.
+ *   relevant install. `bin/prompt-hook.mjs` relays it on each prompt and the
+ *   session-start launcher deletes it at the next session start. No reliance
+ *   on npm cooperating with stdout.
  *
  *   The banner is still printed to stdout for the rare `--foreground-scripts`
  *   user, and the dedup tracker is preserved so repeat postinstalls of the
  *   same version don't double-write the notice.
  *
  * Files written:
- *   - .moflo/restart-pending.json       (the payload Claude reads)
+ *   - .moflo/restart-pending.json       (the payload prompt-hook.mjs relays)
  *   - .moflo/last-install-banner.json   (dedup tracker, version-stamped)
  *
  * Gating:
