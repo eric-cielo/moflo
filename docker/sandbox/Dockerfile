@@ -3,8 +3,8 @@
 # Pre-installs Claude Code CLI and GitHub CLI so spell steps that invoke
 # `claude -p` or `gh` work inside Docker sandboxing on Windows.
 #
-# Base: node:20-bookworm (Debian 12) — same as the previous default image,
-# so git, npm, and common POSIX tools are already present.
+# Base: node:22-bookworm (Debian 12), the oldest Node.js moflo supports.
+# git, npm, and common POSIX tools are already present.
 #
 # Published to: ghcr.io/eric-cielo/moflo-sandbox
 #
@@ -17,7 +17,7 @@
 #     docker build -t ghcr.io/eric-cielo/moflo-sandbox:latest docker/sandbox/
 #     docker push ghcr.io/eric-cielo/moflo-sandbox:latest
 
-FROM node:20-bookworm
+FROM node:22-bookworm
 
 # ── GitHub CLI ────────────────────────────────────────────────────────────
 # https://github.com/cli/cli/blob/trunk/docs/install_linux.md
@@ -41,7 +41,7 @@ RUN npm install -g @anthropic-ai/claude-code
 RUN claude --version && gh --version && git --version
 
 # ── Non-root runtime user ────────────────────────────────────────────────
-# node:20-bookworm ships a `node` user (uid 1000). Claude Code CLI refuses
+# node:22-bookworm ships a `node` user (uid 1000). Claude Code CLI refuses
 # to run as root when --dangerously-skip-permissions is set, so switch
 # before ENTRYPOINT. Pre-create /workspace and tool-home subdirs so
 # bind-mounts land on node-owned paths instead of root-owned mountpoints.
@@ -74,16 +74,19 @@ RUN git config --system --add safe.directory '*'
 # fallback when no explicit cacheDir is configured.
 ENV FASTEMBED_CACHE=/opt/fastembed-cache
 USER node
-# Pre-warm the model directly from Qdrant's GCS bucket — the same source the
-# in-tree fastembed replacement uses. Avoids installing the upstream `fastembed`
-# package (and its onnxruntime-node@1.21.0 transitive pin) in the image.
-# Cache layout matches `fastembed-inline/model-loader.ts`: `<cacheDir>/<model>/`.
+# Files, commit, hash, token limit, and completion marker all match
+# `fastembed-inline/model-loader.ts` (HF_SOURCES, COMPLETION_SENTINEL).
+# Without the marker, moflo deletes the baked model and downloads it again.
 RUN set -e \
- && mkdir -p "$FASTEMBED_CACHE" \
- && curl -fsSL https://storage.googleapis.com/qdrant-fastembed/sentence-transformers-all-MiniLM-L6-v2.tar.gz \
-      -o "$FASTEMBED_CACHE/model.tar.gz" \
- && tar -xzf "$FASTEMBED_CACHE/model.tar.gz" -C "$FASTEMBED_CACHE" \
- && rm "$FASTEMBED_CACHE/model.tar.gz" \
- && test -f "$FASTEMBED_CACHE/fast-all-MiniLM-L6-v2/model.onnx"
+ && model_dir="$FASTEMBED_CACHE/fast-all-MiniLM-L6-v2" \
+ && mkdir -p "$model_dir" \
+ && for file in model.onnx config.json tokenizer.json tokenizer_config.json special_tokens_map.json vocab.txt; do \
+      curl -fsSL --retry 3 -o "$model_dir/$file" \
+        "https://huggingface.co/Qdrant/all-MiniLM-L6-v2-onnx/resolve/d13954661f83248295ba75c1ed411eef3b7b936e/$file" \
+        || exit 1; \
+    done \
+ && echo "bbd7b466f6d58e646fdc2bd5fd67b2f5e93c0b687011bd4548c420f7bd46f0c5  $model_dir/model.onnx" | sha256sum -c - \
+ && node -e 'const fs = require("fs"); const path = process.argv[1]; const config = JSON.parse(fs.readFileSync(path, "utf8")); fs.writeFileSync(path, JSON.stringify({ ...config, model_max_length: 512 }, null, 2));' "$model_dir/tokenizer_config.json" \
+ && touch "$model_dir/.moflo-fastembed-complete-v1"
 
 WORKDIR /workspace

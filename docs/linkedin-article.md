@@ -104,7 +104,7 @@ I want to be straightforward about scope:
 
 - **It's tested with Claude Code.** The MCP tools and hooks are client-independent in principle and should work with any MCP-capable client, but Claude Code is the only one I've actually tested. If you try it with Codex or another tool, your mileage may vary.
 - **It's not magic.** Claude still makes mistakes, still sometimes ignores context, still runs into the limitations of LLMs. MoFlo makes those problems less frequent by giving Claude better starting information and enforcing better habits, but it doesn't eliminate them, and the qualify of the guidance you feed in is key.
-- **It's Node.js only.** The entire stack — hooks, embeddings, memory database — is JavaScript/TypeScript with WASM bindings. No Python, no native compilation. This is a deliberate choice for portability and simplicity, but it means you need Node.js 20+.
+- **It's Node.js only.** The entire stack — hooks, embeddings, memory database — is JavaScript/TypeScript with WASM bindings. No Python, no native compilation. This is a deliberate choice for portability and simplicity, but it means you need Node.js 22+.
 
 ## Why I Built This
 

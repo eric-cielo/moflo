@@ -26,7 +26,7 @@
 |---------|--------|
 | `import { Foo } from '../bar.js'` | CORRECT — same-tree relative import |
 | `import { Foo } from '@moflo/neural'` | WRONG — that workspace package no longer exists |
-| `import { Foo } from '../../../../modules/<pkg>/...'` | WRONG — fixed-depth pre-collapse paths (banned by ESLint per [feedback_no_fixed_depth_paths.md](../../docs/adr/0001-collapse-moflo-workspace-packages.md)) |
+| `import { Foo } from '../../../../modules/<pkg>/...'` | WRONG — fixed-depth pre-collapse paths (banned by lint per [feedback_no_fixed_depth_paths.md](../../docs/adr/0001-collapse-moflo-workspace-packages.md)) |
 | `import { Foo } from 'src/modules/...'` | WRONG — that tree was deleted during the workspace collapse |
 
 The drift guard at `src/cli/__tests__/services/published-package-drift-guard.test.ts` enforces that no `@moflo/*` bare specifiers reappear in source.

@@ -46,13 +46,14 @@ For the full schema of `moflo.yaml` and env-var overrides, see `.claude/guidance
 
 ## Session Start Automation
 
-When a Claude Code session starts, moflo automatically runs three background indexers:
+When a Claude Code session starts, moflo automatically runs these background indexers, one after another:
 
 | Indexer | Command | Namespace | What it does |
 |---------|---------|-----------|--------------|
 | Guidance | `npx flo-index` | `guidance` | Chunks markdown, builds RAG links, generates 384-dim embeddings |
-| Code Map | `npx flo-codemap` | `code-map` | Scans source for types, interfaces, exports, directory structure |
-| Learning | `npx flo-learn` | `patterns` | Pattern research on codebase for cross-session learning |
+| Code Map | `npx flo-codemap` | `code-map` | Indexes each source file: its types, interfaces and exports, and the code inside it |
+| Tests | `npx flo-testmap` | `tests` | Maps test files to the source files they cover |
+| Patterns | `node node_modules/moflo/bin/index-patterns.mjs` | `patterns` | Finds helpers that several files share, and files that usually change together |
 
 These run in background and are incremental (unchanged files are skipped). Controlled by `auto_index` in `moflo.yaml`.
 
@@ -81,7 +82,7 @@ Moflo ships its own guidance files inside the package. When installed as a depen
 |---------|--------|---------|
 | `npx flo-index` | `bin/index-guidance.mjs` | Index guidance docs with RAG linking + embeddings |
 | `npx flo-codemap` | `bin/generate-code-map.mjs` | Generate structural code map (types, interfaces, directories) |
-| `npx flo-learn` | Learning service | Pattern research on codebase |
+| `npx flo-testmap` | `bin/index-tests.mjs` | Map test files to the source files they cover |
 | `npx flo-setup` | `bin/setup-project.mjs` | Copy bootstrap guidance, inject CLAUDE.md memory section |
 | `npx flo-search` | `bin/semantic-search.mjs` | Standalone semantic search with detailed output |
 
@@ -111,7 +112,7 @@ Moflo ships its own guidance files inside the package. When installed as a depen
 - **Topology:** hierarchical (prevents drift)
 - **Max Agents:** 8 (smaller = less drift)
 - **Strategy:** specialized (clear roles)
-- **Consensus:** raft
+- **Consensus:** majority
 - **Memory:** hybrid
 - **Memory search:** by meaning and words, from memory
 - **Neural:** Enabled
@@ -178,7 +179,7 @@ For namespaces, embedding model, indexing pipeline, and writing guidance that re
 
 **MCP:** `mcp__moflo__system_health` | **CLI:** `npx flo doctor`
 
-Checks: Node version (20+), Git, config validity, daemon status, memory database, API keys, MCP servers, disk space, TypeScript.
+Checks: Node version (22.13+), Git, config validity, daemon status, memory database, API keys, MCP servers, disk space, TypeScript.
 
 ---
 
@@ -204,7 +205,7 @@ The resolver (`findProjectRoot`) prefers the topmost ancestor with `.moflo/moflo
 | No MCP tools available | `.mcp.json` missing or moflo not installed | Run `npx flo init` or manually create `.mcp.json` |
 | Memory search returns nothing | Indexer hasn't run yet | Run `npx flo-index --force` |
 | Low search quality | Guidance docs missing `**Purpose:**` lines or generic headings | See `.claude/guidance/moflo-guidance-rules.md` |
-| Session start slow | All three indexers running | Set `auto_index.code_map: false` in `moflo.yaml` if not needed |
+| Session start slow | Indexers running | Set `auto_index.code_map: false` in `moflo.yaml` if not needed |
 | Status line not showing | `statusline.cjs` error or `status_line.enabled: false` | Run `node .claude/helpers/statusline.cjs` to test, check `moflo.yaml` |
 | Embeddings fail offline / air-gapped | `fastembed` model cache missing | Pre-populate `~/.cache/fastembed` or set `FASTEMBED_CACHE` (see `docs/modules/embeddings.md`) |
 | `flo` command not found | Not in PATH | Use `npx flo` or `node node_modules/moflo/bin/index-guidance.mjs` |

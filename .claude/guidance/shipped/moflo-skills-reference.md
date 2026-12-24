@@ -73,6 +73,7 @@ These help build retrieval and stateful-agent layers on moflo's memory stack.
 **Auto-meditate distills durable lessons from each session into the `learnings` namespace with no slash command and no prompting.** A `UserPromptSubmit` hook recognizes when a durable lesson emerges in the live session (a correction, an error→fix, a decision); at the next session start a brief background pass distills the queued lessons into `learnings`, applying the same durability bar and dedup-then-store protocol as `/meditate`. When a lesson is borderline, nothing is saved: a search shows only a few lessons, and a weak one takes the place of a useful one.
 
 - **Ships on by default.** Opt out with `auto_meditate.enabled: false` in `moflo.yaml`.
+- **Runs on the model the user chose in Claude Code.**
 - **Complementary to `/meditate`.** Auto-meditate is the always-on safety net; `/meditate` is the deliberate, curated pass. Both dedup against existing `learnings`, so neither pollutes the other.
 - Stored lessons are embedded and surface in every future `memory_search` over `learnings`.
 

@@ -471,7 +471,7 @@ describe('full pipeline: config through execution', () => {
     // Pass explicit capabilities so this config-consistency test doesn't depend
     // on the host's real Docker/bwrap availability (Windows without Docker
     // Desktop running would otherwise hit the throw path).
-    const opts: Record<string, unknown> = { enabled: true, tier: 'auto', dockerImage: 'node:20-bookworm' };
+    const opts: Record<string, unknown> = { enabled: true, tier: 'auto', dockerImage: 'node:22-bookworm' };
     const config = resolveSandboxConfig(opts);
     expect(config.enabled).toBe(true);
     expect(config.tier).toBe('auto');

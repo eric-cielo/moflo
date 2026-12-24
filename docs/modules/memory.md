@@ -2,7 +2,7 @@
 
 > **Inlined into `@moflo/cli` by [#598](https://github.com/eric-cielo/moflo/issues/598)** (epic [#586](https://github.com/eric-cielo/moflo/issues/586) / [ADR-0001](../adr/0001-collapse-moflo-workspace-packages.md)). The `@moflo/memory` workspace package no longer exists — its contents live at `src/cli/memory/` and ship inside the `moflo` tarball.
 
-The unified memory service backed by node:sqlite + HNSW indexing (approximate-nearest-neighbor search that scales sub-linearly as the store grows, rather than a brute-force linear scan — ADR-006/009). Provides `MofloDbAdapter`, `HnswLite`, `ControllerRegistry`, `UnifiedMemoryService`, `LearningBridge`, `MemoryGraph`, `RvfLearningStore`, `PersistentSonaCoordinator`, plus migration tooling and the auto-memory bridge (ADR-048/049).
+The unified memory service backed by node:sqlite. `memory_search` uses an in-memory index of vectors and words that compares every entry and rereads only changed rows. HNSW (approximate-nearest-neighbor search, ADR-006/009) serves the fallback path and indexes you build yourself. Provides `MofloDbAdapter`, `HnswLite`, `ControllerRegistry`, `UnifiedMemoryService`, `LearningBridge`, `MemoryGraph`, `RvfLearningStore`, `PersistentSonaCoordinator`, plus migration tooling and the auto-memory bridge (ADR-048/049).
 
 ## Where things live
 
@@ -11,6 +11,7 @@ The unified memory service backed by node:sqlite + HNSW indexing (approximate-ne
 | Source | `src/cli/memory/` |
 | Public surface | `src/cli/memory/index.ts` (re-exports adapter, indices, registry, learning bridge, graph, RVF store, migration helpers) |
 | Adapter | `src/cli/memory/moflo-db-adapter.ts` |
+| Search index | `src/cli/memory/search-index.ts` |
 | HNSW (pure-TS) | `src/cli/memory/hnsw-lite.ts` |
 | HNSW (libffi) | `src/cli/memory/hnsw-index.ts` |
 | Controllers | `src/cli/memory/controllers/` |

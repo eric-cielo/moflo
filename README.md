@@ -56,7 +56,7 @@ MoFlo makes deliberate choices so you don't have to:
   - All local, no GPU, no API keys, no external services.
 - **Memory-first** — Claude must search what it already knows before exploring files. Enforced by hooks, not just instructions.
 - **Task registration before agents** — Sub-agents can't spawn until work is tracked. Prevents runaway agent proliferation.
-- **Your model, everywhere** — Agents use the model you chose in Claude. MoFlo never switches it. The one exception is review size, see [Models](#models).
+- **Your model, everywhere** — Agents and background jobs use the model you chose in Claude. The only exceptions are the reviewers that `/flo-simplify` and `/verify` launch, see [Models](#models).
 - **Incremental indexing** — Guidance and code map indexes run on every session start but skip unchanged files. Fast after the first run.
 - **Claude Code is the only target** — MoFlo is built and shipped for Anthropic's Claude Code (CLI, IDE extensions, web). It is **not** a Claude Desktop integration: nothing reads from or writes to `~/.claude/claude_desktop_config.json` or `%APPDATA%/Claude/`, and adding paths there is always a bug. The MCP tools, memory system, and hooks could in principle work with any MCP-capable client, but Claude Code is the *only* surface we author for, test against, or accept bug reports on.
 - **GitHub-oriented** — The `/flo` skill, PR automation, and issue tracking are built around GitHub. With Claude's help, you can adapt them to your own issue tracker and source control system.
@@ -197,15 +197,16 @@ flo memory refresh           # Reindex all content, rebuild embeddings, cleanup,
 
 ## Auto-Indexing
 
-MoFlo automatically indexes three types of content on every session start, so your AI assistant always has up-to-date knowledge without manual intervention.
+MoFlo automatically indexes four types of content on every session start, so your AI assistant always has up-to-date knowledge without manual intervention.
 
 ### What gets indexed
 
 | Index | Content | What it produces | Namespace |
 |-------|---------|------------------|-----------|
 | **Guidance** | Markdown files in your guidance directories (`.claude/guidance/`, `docs/`, etc.) | Chunked text with 384-dim semantic embeddings — enables natural-language search across your project documentation | `guidance` |
-| **Code map** | Source files in your code directories (`src/`, `packages/`, etc.) | Structural index of exports, classes, functions, and types — enables "where does X live?" navigation without Glob/Grep | `code-map` |
+| **Code map** | Source files in your code directories (`src/`, `packages/`, etc.) | Index of the exports, classes, functions and types in each file, and the code itself — enables "where does X live?" navigation without Glob/Grep | `code-map` |
 | **Tests** | Test files matching configured patterns (`*.test.*`, `*.spec.*`) | Reverse mapping from test files to their source targets — enables "what tests cover X?" lookups | `tests` |
+| **Patterns** | Your source files and git history | Helpers that several files share, and files that usually change together | `patterns` |
 
 ### How it works
 
@@ -223,6 +224,7 @@ auto_index:
   guidance: true     # Index docs on session start
   code_map: true     # Index code structure on session start
   tests: true        # Index test files on session start
+  patterns: true     # Index shared helpers and files that change together
 ```
 
 Set any to `false` to disable that indexer. The underlying data remains in memory — you just stop refreshing it automatically. You can still run indexers manually:
@@ -636,7 +638,7 @@ Beyond `/flo`, `/spell-builder`, and `/eldar`, MoFlo ships a handful of focused 
 | Skill | Purpose |
 |-------|---------|
 | `/guidance` | Author and audit guidance docs. Default writes guidance for Claude into `.claude/guidance/` as Markdown applying moflo's universal rules. `-h` switches the audience to humans (lighter ruleset, writes into `docs/`). `--html` emits HTML with a minimal default stylesheet instead of Markdown. `-a` audits every doc in `.claude/guidance/` against the universal rules. |
-| `/flo-simplify` (alias `/distill`) | Adaptive code review on the current diff. Tier-based fan-out — trivial edits get a self-review, small diffs get one agent, cross-cutting changes get four parallel agents, one of them looking only for correctness bugs. Picks its reviewers' model by the size and kind of the change. (Named `/flo-simplify` to avoid colliding with Claude Code's built-in `/simplify`; also available as `/distill` for a more wizardy feel.) |
+| `/flo-simplify` (alias `/distill`) | Adaptive code review on the current diff. Trivial edits launch no agent, most diffs get one reviewer, and cross-cutting changes get four in parallel: reuse, quality, efficiency and correctness bugs. Confirmed bugs are fixed with a test. Large architectural changes get the same four on Opus (see [Models](#models)). (Named `/flo-simplify` to avoid colliding with Claude Code's built-in `/simplify`; also available as `/distill` for a more wizardy feel.) |
 | `/quicken` (alias `/perf-audit`) | Ad-hoc performance audit — "quicken the codebase". Reveals N+1 queries, needless re-renders, missing caching, memory leaks, and redundant computation, then prescribes the fix **inline in the session**. Scopes to your current diff by default (or a path you name), so it never re-audits the whole tree. Replaces the old always-on `optimize` daemon worker. |
 | `/ward` (alias `/test-gaps`) | Ad-hoc test-gap audit — "ward the codebase". Reveals untested functions, uncovered edge cases, and missing error-handling/integration tests, then conjures ready-to-paste test skeletons in your framework **inline in the session**. Scopes to your current diff by default (or a path you name). Replaces the old always-on `testgaps` daemon worker. |
 | `/commune` | Socratic requirements elicitation. Turns a fuzzy "I'm not sure exactly what I want yet" idea into a concrete spec through a short Q&A, then hands the result off to a `/flo` ticket, a spell, or memory. The pre-execution counterpart to `/meditate` — use it to *open* a unit of work. |
@@ -743,12 +745,12 @@ flo diagnose --json              # JSON output for CI/automation
 
 #### `flo healer` — Health Check
 
-`flo healer` runs 38 parallel health checks against your environment and reports pass/warn/fail for each:
+`flo healer` runs about 50 health checks in parallel and reports pass/warn/fail for each. The main ones:
 
 | Check | What it verifies |
 |-------|-----------------|
 | **Version Freshness** | Whether your installed MoFlo version matches the latest on npm (detects stale npx cache) |
-| **Node.js Version** | Node.js >= 20 installed |
+| **Node.js Version** | Node.js >= 22.13 installed |
 | **npm Version** | npm >= 9 installed |
 | **Claude Code CLI** | `claude` command available |
 | **Git** | Git installed |
@@ -769,7 +771,8 @@ flo diagnose --json              # JSON output for CI/automation
 | **Intelligence** | SONA, ReasoningBank, PatternLearner, LoRA, EWC++, and RL subsystems are loaded |
 | **Spell Engine** | Core spell modules, step commands, loaders, and index are present |
 | **Zombie Processes** | No orphaned MoFlo node processes running |
-| **Subagent Health** | Agent lifecycle (spawn → status → terminate) completes successfully |
+| **Subagent Health** | Agent records work (spawn → status → terminate). It does not run an agent |
+| **Agent Tracking** | The agents Claude Code really runs are recorded, so `swarm_status` can show them |
 | **Spell Execution** | End-to-end spell probe runs a real step and captures output |
 | **MCP Tool Invocation** | MCP tool schemas are loaded and callable |
 | **MCP Spell Integration** | Bridge between MCP tools and spell engine functions correctly |
@@ -782,7 +785,7 @@ flo diagnose --json              # JSON output for CI/automation
 
 | Issue | What `--fix` does |
 |-------|------------------|
-| Missing memory database | Creates `.swarm/` directory and initializes the SQLite DB |
+| Missing memory database | Creates `.moflo/moflo.db` |
 | Embeddings not initialized | Initializes memory DB and runs `embeddings init` |
 | Missing config file | Runs `config init` to generate defaults |
 | Status line not wired | Adds `statusLine` config block to `.claude/settings.json` |
@@ -853,16 +856,18 @@ Hooks are shell commands that Claude Code runs automatically at specific points 
 
 | Hook Event | What fires | What it does | Enabled OOTB |
 |------------|-----------|-------------|:---:|
-| **PreToolUse: Write/Edit** | `flo hooks pre-edit` | Records which file is about to be edited, captures before-state for learning | Yes |
+| **PreToolUse: Write/Edit** | `flo gate check-before-implement` | In a [spec-driven](#spec-driven-development-sdd) run, blocks source edits until the plan is reviewed | Yes |
 | **PreToolUse: Glob/Grep** | `flo gate check-before-scan` | Memory-first gate — blocks file exploration until memory is searched | Yes |
 | **PreToolUse: Read** | `flo gate check-before-read` | Blocks reading guidance files directly until memory is searched | Yes |
 | **PreToolUse: Bash** | `flo gate check-dangerous-command` | Safety check on shell commands | Yes |
 | **PreToolUse: Bash** | `flo gate check-before-pr` | Validates PR readiness before `gh pr create` | Yes |
-| **PostToolUse: Write/Edit** | `flo hooks post-edit` | Records edit outcome, optionally trains neural patterns | Yes |
+| **PreToolUse: Bash** | `flo gate check-before-done` | Blocks `gh pr create` until `/verify` has passed | Yes |
+| **PreToolUse: Bash** | `flo gate check-bash-memory` | Memory-first gate for shell commands that read files, such as `cat` and `grep` | Yes |
+| **PreToolUse: Agent** | `flo gate check-before-agent` | Checks that a task was registered before an agent starts | Yes |
+| **PostToolUse: Write/Edit** | `flo hooks post-edit` | Counts edits for the session metrics | Yes |
 | **PostToolUse: Write/Edit** | `flo gate reset-edit-gates` | Resets edit-related gate state after the write completes | Yes |
-| **PostToolUse: Agent** | `flo hooks post-task` | Records task completion and its outcome | Yes |
+| **PostToolUse: Agent** | `flo hooks post-task` | Counts completed tasks for the session metrics | Yes |
 | **PostToolUse: TaskCreate** | `flo gate record-task-created` | Records that a task was registered (clears TaskCreate gate) | Yes |
-| **PostToolUse: Bash** | `flo gate check-bash-memory` | Detects memory search commands in Bash (clears memory gate) | Yes |
 | **PostToolUse: Bash** | `flo gate record-test-run` | Records test runs from Bash for the test-output gate | Yes |
 | **PostToolUse: Skill** | `flo gate record-skill-run` | Records that a skill was invoked (clears skill-related gates) | Yes |
 | **PostToolUse: memory_search** | `flo gate record-memory-searched` | Records that memory was searched (clears memory-first gate) | Yes |
@@ -874,7 +879,7 @@ Hooks are shell commands that Claude Code runs automatically at specific points 
 | **SessionStart** | `session-start-launcher.mjs` | Launches auto-indexers (guidance, code map, tests), restores session state, fires the auto-meditate distillation pass | Yes |
 | **SessionStart** | `auto-memory-hook.mjs` | Imports auto-memory entries from Claude's persistent memory | Yes |
 | **SessionEnd** | `flo hooks session-end` | Stops the background processes moflo started for this session | Yes |
-| **Stop** | `auto-memory-hook.mjs` | Syncs auto-memory state on session close | Yes |
+| **Stop** | `auto-memory-hook.mjs` | Syncs auto-memory state after each reply | Yes |
 | **Stop** | `session-continuity.mjs capture` | Captures a "where you left off" session digest for relevance-gated injection at the next session start | Yes |
 | **Stop** | `meditate-capture.mjs meditate-scrape` | Auto-meditate: scrapes the lessons recognized this session into the distillation queue | Yes |
 | **PreCompact** | `flo gate compact-guidance` | Injects guidance summary before context compaction | Yes |
@@ -888,8 +893,8 @@ These are the backend systems that hooks and commands interact with.
 |--------|-------------|----------------|:---:|
 | **Semantic Memory** | SQLite database (Node's built-in `node:sqlite`) storing knowledge entries with 384-dim vector embeddings | Your AI assistant accumulates project knowledge across sessions instead of starting from scratch each time | Yes |
 | **Fast Memory Search** | Compares meaning and words against an index kept in memory | Searches across thousands of stored entries return in milliseconds, without rereading the database | Yes |
-| **Guidance Indexing** | Chunks markdown docs into overlapping segments, embeds each with MiniLM-L6-v2 | Your project documentation becomes searchable by meaning ("how does auth work?") not just keywords | Yes |
-| **Code Map** | Parses source files for exports, classes, functions, types | The AI can answer "where is X defined?" from the index instead of running Glob/Grep | Yes |
+| **Guidance Indexing** | Splits markdown docs by section, starts each piece with its document title and section, embeds each with MiniLM-L6-v2 | Your project documentation becomes searchable by meaning ("how does auth work?") not just keywords | Yes |
+| **Code Map** | Indexes each source file: the names it declares and the code inside it | The AI can answer "where is X defined?" or "which file handles Y?" from the index instead of running Glob/Grep | Yes |
 | **Test Indexing** | Maps test files to their source targets based on naming patterns | The AI can answer "what tests cover X?" and identify untested code | Yes |
 | **Gates** | Hook-based enforcement of memory-first and task-registration patterns | Prevents the AI from wasting tokens on blind exploration and untracked agent spawns | Yes |
 | **Context Tracking** | Interaction counter with bracket classification (FRESH/MODERATE/DEPLETED/CRITICAL) | Warns before context quality degrades, suggests when to checkpoint or start fresh | Yes |
@@ -899,7 +904,7 @@ These are the backend systems that hooks and commands interact with.
 | **Session Persistence** | Stop hook saves where you left off; SessionStart hook brings it back | Patterns learned on Monday are available on Friday | Yes |
 | **Auto-Meditate** | Recognizes durable lessons in the live session and distills them into the `learnings` namespace in a background pass at the next session start | The high-signal lessons from each session are kept automatically — no need to remember to run `/meditate` | Yes |
 | **Status Line** | Live dashboard showing git branch, session state, memory stats, MCP status | At-a-glance visibility into what MoFlo is doing | Yes |
-| **MCP Tool Server** | 80+ MCP tools for memory, hooks, coordination, spells, swarm, etc. (schemas deferred by default) | Lets Claude Code call MoFlo functionality directly | Yes (deferred) |
+| **MCP Tool Server** | 100+ MCP tools for memory, hooks, coordination, spells, swarm, etc. (schemas deferred by default) | Lets Claude Code call MoFlo functionality directly | Yes (deferred) |
 
 ### Systems (available but off by default)
 
@@ -938,18 +943,19 @@ The `/flo` skill ties both systems together for GitHub issues — driving the fu
 
 ### Memory & Knowledge Storage
 
-MoFlo uses a SQLite database (via Node 22's built-in `node:sqlite` — no native deps) to store three types of knowledge:
+MoFlo uses a SQLite database (via Node 22's built-in `node:sqlite` — no native deps) to store your project's knowledge. The main namespaces:
 
 | Namespace | What's Stored | How It Gets There |
 |-----------|---------------|-------------------|
 | `guidance` | Chunked project docs (`.claude/guidance/`, `docs/`) with 384-dim embeddings | `flo-index` on session start |
-| `code-map` | Structural index of source files (exports, classes, functions) | `flo-codemap` on session start |
+| `code-map` | Source files: exports, classes, functions, and the code inside them | `flo-codemap` on session start |
 | `tests` | Test file → source target reverse mapping | `flo-testmap` on session start |
-| `patterns` | Learned patterns from successful task outcomes | Post-task hooks after agent work |
+| `patterns` | Helpers that several files share, files that usually change together, and patterns you save | Indexed on session start, or saved by you or Claude |
+| `learnings` | Durable lessons from your sessions | Auto-meditate, `/meditate`, or saved by you or Claude |
 
-**Semantic search** uses cosine similarity on neural embeddings (MiniLM-L6-v2, 384 dimensions). When Claude searches memory, it gets the most relevant chunks ranked by semantic similarity — not keyword matching.
+**Search** compares both meaning (cosine similarity on MiniLM-L6-v2 embeddings, 384 dimensions) and words, so an exact name like `daemonLock` is found as well as a question like "how does auth work?". A search that names no namespace also adds up to four matching lessons from `learnings`.
 
-**Session start indexing** — Background indexers (guidance, code map, tests) run on every session start. They're incremental — unchanged files are skipped — and run in parallel so they don't block the session.
+**Session start indexing** — Background indexers (guidance, code map, tests, patterns) run on every session start. They run one after another in the background, so they don't block the session, and they skip unchanged files.
 
 **Cross-session persistence** — Everything stored in the database survives across sessions. Patterns learned on Monday are available on Friday. The stop hook saves where you left off, and the next session start brings it back.
 
@@ -1040,9 +1046,14 @@ Set `tool_defer: false` if you want all tool schemas available immediately (usef
 
 ### Models
 
-Agents that MoFlo starts use the model you chose in Claude, unless you name another one. There are two exceptions: `/flo-simplify` sizes the review to the change, so a small diff gets a cheaper reviewer, and the independent judge `/verify` uses on larger changes always runs on Sonnet.
+Agents that MoFlo starts use the model you chose in Claude, unless you name another one. There are two exceptions:
 
-MoFlo's own background jobs, such as auto-meditate, use a small fixed model and never touch your session.
+- **`/flo-simplify`** picks its reviewers' model by the kind of change: Haiku for code that only moved, Opus for large architectural changes, and Sonnet for everything else.
+- **`/verify`** has one independent judge check larger changes, and it always runs on Sonnet.
+
+MoFlo's own background jobs, such as auto-meditate, also use your model. They run separately and never touch your session.
+
+MoFlo doesn't choose agents either. Claude picks one from the agent descriptions, or you can name one.
 
 The `models:` and `model_routing:` sections and `hooks.route` are no longer used. An existing `moflo.yaml` still works with them in it, and you can delete them.
 
@@ -1056,7 +1067,7 @@ The `models:` and `model_routing:` sections and `hooks.route` are no longer used
 
 MoFlo began as a fork of Claude Flow but is now an independent project. The two share some early roots and a few namespace conventions, but the codebases, runtime, and design priorities have fully diverged.
 
-MoFlo narrows the focus to one scenario: day-to-day local coding with Claude Code on a single project. Instead of a broad, highly configurable orchestration framework, it bakes in sensible defaults, adds automatic indexing and memory gating at session start, and tunes the out-of-box experience so that `npm install` and `flo init` get you straight to coding. Over time it grew its own architecture — workspace collapse, in-tree fastembed runtime, node:sqlite + HNSW memory layer, spell engine, daemon-driven scheduling — and ships as a single npm package.
+MoFlo narrows the focus to one scenario: day-to-day local coding with Claude Code on a single project. Instead of a broad, highly configurable orchestration framework, it bakes in sensible defaults, adds automatic indexing and memory gating at session start, and tunes the out-of-box experience so that `npm install` and `flo init` get you straight to coding. Over time it grew its own architecture — workspace collapse, in-tree fastembed runtime, node:sqlite memory with an in-memory search index, spell engine, daemon-driven scheduling — and ships as a single npm package.
 
 ## Contributing
 

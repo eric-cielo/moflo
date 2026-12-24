@@ -105,7 +105,7 @@ A green unit suite alone is not sufficient evidence to claim a sandbox fix.
 |--------------|-------|
 | Ubuntu WSL distro | `wsl --install -d Ubuntu` |
 | `bwrap` (bubblewrap) | `sudo apt install bubblewrap` inside WSL |
-| Node ≥20 in WSL | `nvm install --lts` (probes use `/home/eric/.nvm/versions/node/<ver>/bin/node`) |
+| Node ≥22 in WSL | `nvm install --lts` (probes use `/home/eric/.nvm/versions/node/<ver>/bin/node`) |
 | `claude` CLI in WSL | `npm install -g @anthropic-ai/claude-code` inside WSL |
 | Claude credentials | `~/.claude/.credentials.json` — log in once via `claude` interactively |
 

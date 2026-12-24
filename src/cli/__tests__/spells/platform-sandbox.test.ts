@@ -304,7 +304,7 @@ describe('resolveEffectiveSandbox', () => {
     it('throws friendly message when sandbox enabled but Docker not installed', async () => {
       mockCommandExists.mockResolvedValue(false); // docker missing
       await expect(resolveEffectiveSandbox({
-        enabled: true, tier: 'auto', dockerImage: 'node:20-bookworm',
+        enabled: true, tier: 'auto', dockerImage: 'node:22-bookworm',
       })).rejects.toThrow(/Install Docker Desktop/);
     });
 
@@ -312,7 +312,7 @@ describe('resolveEffectiveSandbox', () => {
       mockCommandExists.mockResolvedValue(true); // docker present
       dockerFailure(); // info fails → daemon down
       await expect(resolveEffectiveSandbox({
-        enabled: true, tier: 'auto', dockerImage: 'node:20-bookworm',
+        enabled: true, tier: 'auto', dockerImage: 'node:22-bookworm',
       })).rejects.toThrow(/start Docker Desktop/i);
     });
 
@@ -332,21 +332,21 @@ describe('resolveEffectiveSandbox', () => {
       );
       spawnSuccess();
       const effective = await resolveEffectiveSandbox({
-        enabled: true, tier: 'auto', dockerImage: 'node:20-bookworm',
+        enabled: true, tier: 'auto', dockerImage: 'node:22-bookworm',
       });
       expect(effective.useOsSandbox).toBe(true);
-      expect(mockSpawn).toHaveBeenCalledWith('docker', ['pull', 'node:20-bookworm'], expect.objectContaining({ stdio: 'inherit' }));
+      expect(mockSpawn).toHaveBeenCalledWith('docker', ['pull', 'node:22-bookworm'], expect.objectContaining({ stdio: 'inherit' }));
     });
 
     it('succeeds when Docker ready, image configured and pulled', async () => {
       mockCommandExists.mockResolvedValue(true);
       dockerSuccess();
       const effective = await resolveEffectiveSandbox({
-        enabled: true, tier: 'auto', dockerImage: 'node:20-bookworm',
+        enabled: true, tier: 'auto', dockerImage: 'node:22-bookworm',
       });
       expect(effective.useOsSandbox).toBe(true);
       expect(effective.capability.tool).toBe('docker');
-      expect(effective.config.dockerImage).toBe('node:20-bookworm');
+      expect(effective.config.dockerImage).toBe('node:22-bookworm');
     });
 
     it('skips Docker checks when sandbox disabled', async () => {

@@ -38,17 +38,22 @@ export async function runCommand(command: string, timeoutMs: number = 5000): Pro
   return out;
 }
 
-export async function checkNodeVersion(): Promise<HealthCheck> {
-  const requiredMajor = 20;
-  const version = process.version;
-  const major = parseInt(version.slice(1).split('.')[0], 10);
+/** Oldest Node.js with `node:sqlite` on by default. Must match `engines.node` in package.json. */
+const REQUIRED_NODE = { major: 22, minor: 13 };
 
-  if (major >= requiredMajor) {
-    return { name: 'Node.js Version', status: 'pass', message: `${version} (>= ${requiredMajor} required)` };
-  } else if (major >= 18) {
-    return { name: 'Node.js Version', status: 'warn', message: `${version} (>= ${requiredMajor} recommended)`, fix: 'nvm install 20 && nvm use 20' };
+export async function checkNodeVersion(version: string = process.version): Promise<HealthCheck> {
+  const [major, minor] = version.slice(1).split('.').map(Number);
+  const message = `${version} (>= ${REQUIRED_NODE.major}.${REQUIRED_NODE.minor} required)`;
+
+  if (major > REQUIRED_NODE.major || (major === REQUIRED_NODE.major && minor >= REQUIRED_NODE.minor)) {
+    return { name: 'Node.js Version', status: 'pass', message };
   }
-  return { name: 'Node.js Version', status: 'fail', message: `${version} (>= ${requiredMajor} required)`, fix: 'nvm install 20 && nvm use 20' };
+  return {
+    name: 'Node.js Version',
+    status: 'fail',
+    message,
+    fix: `nvm install ${REQUIRED_NODE.major} && nvm use ${REQUIRED_NODE.major}`,
+  };
 }
 
 export async function checkNpmVersion(): Promise<HealthCheck> {

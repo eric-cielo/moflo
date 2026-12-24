@@ -5,7 +5,7 @@
 
 ## Prerequisites
 
-- Node.js 20+
+- Node.js 22.13+
 - Git installed
 - A new directory with `npm init -y` and `git init` completed
 - At least one initial git commit

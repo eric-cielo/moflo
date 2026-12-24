@@ -1,6 +1,6 @@
 # Guidance File Sync — Source to Consumer Search
 
-**Purpose:** How shipped guidance flows from `node_modules/moflo/.claude/guidance/shipped/` into a consumer project's filesystem, into `.moflo/moflo.db`, and into HNSW search results — and how stale content is purged at every layer. Reference this whenever you add, remove, rename, or split a shipped guidance file, or whenever a consumer reports "old guidance is still showing up in search."
+**Purpose:** How shipped guidance flows from `node_modules/moflo/.claude/guidance/shipped/` into a consumer project's filesystem, into `.moflo/moflo.db`, and into search results — and how stale content is purged at every layer. Reference this whenever you add, remove, rename, or split a shipped guidance file, or whenever a consumer reports "old guidance is still showing up in search."
 
 ---
 
@@ -12,7 +12,7 @@ The sync is a pipeline. A change to `shipped/` propagates through three layers; 
 |-------|--------------|------------|-------------|
 | Filesystem (consumer) | `.claude/guidance/shipped/*.md` and top-level `.claude/guidance/*.md` mirrors | `session-start-launcher.mjs` sections 3 + 3b | `bin/session-start-launcher.mjs` |
 | Database | `memory_entries` rows in the `guidance` namespace (`doc-*` and `chunk-*` keys) | `bin/index-guidance.mjs` | `bin/index-guidance.mjs` |
-| Vector index | `.moflo/moflo.hnsw` sidecar referenced by `mcp__moflo__memory_search` | `bin/build-embeddings.mjs` | `bin/build-embeddings.mjs` |
+| Embeddings | Vectors in `memory_entries`, plus the `.moflo/hnsw.index` sidecar | `bin/build-embeddings.mjs` | `bin/build-embeddings.mjs` |
 
 Every sync round runs all three on session start (when `auto_index.guidance: true`, the default).
 
@@ -67,29 +67,16 @@ Two stages run, both inside `bin/session-start-launcher.mjs`:
 
 ---
 
-## Layer 3 — HNSW sidecar (build-embeddings)
+## Layer 3 — Embeddings and search index
 
-`bin/build-embeddings.mjs` runs after the indexer and:
+`bin/build-embeddings.mjs` runs after the indexers and:
 
-1. Embeds every row with `embedding IS NULL OR embedding = ''`.
-2. Calls `ensureHnswSidecar()` — rebuilds the `.moflo/moflo.hnsw` file when:
-   - new embeddings were just written (`alwaysRebuild: true`), OR
-   - the sidecar is missing, OR
-   - `--force` was passed.
+1. Embeds every row that has no embedding yet.
+2. Calls `ensureHnswSidecar()`, which brings `.moflo/hnsw.index` in line with the database through `syncHnswSidecar()`. It adds new vectors and removes deleted ones, and rebuilds the whole file only with `--force` or when the sidecar or its manifest (`.moflo/hnsw.manifest.json`) cannot be trusted.
 
-**Critical asymmetry:** a pure-deletion round (e.g., a guidance file was deleted, no new content embedded) does NOT trigger a sidecar rebuild. The sidecar keeps the deleted vector IDs.
+**`memory_search` does not read the sidecar.** It uses the in-memory index in `src/cli/memory/search-index.ts`, which compares every vector and word and asks SQLite only for rows that changed since the last search. The sidecar serves the fallback path in `src/cli/memory/hnsw-singleton.ts`, used when the memory bridge is unavailable.
 
-**Why it's still safe at search time** — the search path in `src/cli/memory/moflo-db-adapter.ts:414` does:
-
-```typescript
-for (const { id, distance } of indexResults) {
-  const entry = this.entries.get(id);
-  if (!entry) continue;   // phantom skip — silently drops deleted IDs
-  ...
-}
-```
-
-The same guard exists in `src/cli/memory/infrastructure/repositories/hybrid-memory-repository.ts:303`. Search results stay correct; the cost is sidecar size drift over time. `flo doctor` flags `vectorCount` vs `withEmbeddings` divergence.
+**When a search returns old content, check the database first** (Layer 2). A row that is gone from `memory_entries` drops out of the in-memory index at the next search.
 
 ---
 
@@ -100,8 +87,8 @@ When a consumer runs `npm install moflo@<latest>` and starts a new Claude Code s
 1. **Launcher section 3** (version-bump branch) — refresh `.claude/guidance/` from new `shipped/`, prune retired files via manifest diff.
 2. **Launcher section 3b** — restore any accidentally-deleted mirrors, marker-prune any pre-manifest orphans.
 3. **Indexer (`auto_index.guidance: true`)** — for each remaining `*.md`, hash-check and re-chunk if changed; sweep stale `doc-*` entries from the DB.
-4. **build-embeddings** — embed any new chunks, rebuild HNSW sidecar.
-5. **MCP search** — phantom-skip filters guard against any straggling sidecar references.
+4. **build-embeddings** — embed any new chunks, sync the HNSW sidecar.
+5. **MCP search** — the in-memory index picks up the changed rows at the next search.
 
 The consumer experiences this as: open a session → wait for the indexers → search returns the new content, old content is gone.
 
@@ -131,7 +118,7 @@ should appear as its own `chunk-guidance-<file-stem>-<n>` row.
 `--input-type=module` with a multi-line `-e` string is POSIX-shell only; the single-line `node -e`
 form above also works in PowerShell and `cmd.exe` (Rule #1).
 
-If chunks remain after deletion, `cleanStaleEntries` did not run (likely `--file` mode) or the doc key is still appearing in `currentDocKeys` (the file is still on disk). If chunks dropped but search still returns the old content, the HNSW sidecar didn't rebuild — re-run with `node bin/build-embeddings.mjs --force`.
+If chunks remain after deletion, `cleanStaleEntries` did not run (likely `--file` mode) or the doc key is still appearing in `currentDocKeys` (the file is still on disk). If chunks dropped but search still returns the old content, the process serving the search is stale — restart the daemon (`flo daemon stop`, then `flo daemon start`) and Claude Code.
 
 ---
 
@@ -139,7 +126,6 @@ If chunks remain after deletion, `cleanStaleEntries` did not run (likely `--file
 
 | Gap | Symptom | Mitigation |
 |-----|---------|------------|
-| HNSW sidecar growth on pure-delete rounds | `vectorCount > withEmbeddings`, sidecar size drifts up | Phantom-skip at search makes this latency-only; force-rebuild on next embedding round |
 | `auto_index.guidance: false` | DB cleanup never runs in opt-out consumers | Documented in `moflo-yaml-reference.md`; consumers who flip this knob own the cleanup |
 | `--file <path>` skips `cleanStaleEntries` | Single-file partial reindex won't sweep deletions | Intentional — partial-file mode shouldn't have authority to delete others; full session-start reindex is the cleanup vehicle |
 | Pre-manifest installs | No `installed-files.json`, manifest diff can't reach old files | Section 3b marker prune handles this — the `<!-- MOFLO:SESSION-START-MIRROR ` marker is the stable identifier |
@@ -158,4 +144,5 @@ If chunks remain after deletion, `cleanStaleEntries` did not run (likely `--file
 - `.claude/guidance/shipped/moflo-settings-injection.md` — sibling self-heal contract for `.claude/settings.json` (analogous mechanism, different surface)
 - `bin/session-start-launcher.mjs` — sections 3 and 3b implementation
 - `bin/index-guidance.mjs` — `indexFile`, `cleanStaleEntries`, `deleteByPrefix`
-- `bin/build-embeddings.mjs` — `ensureHnswSidecar` rebuild conditions
+- `bin/build-embeddings.mjs` — `ensureHnswSidecar`, which syncs the sidecar
+- `src/cli/memory/search-index.ts` — the in-memory index that `memory_search` uses

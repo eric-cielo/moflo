@@ -44,7 +44,9 @@ gates:
 # Auto-index on session start
 auto_index:
   guidance: true                  # Run flo-index (guidance RAG indexer)
-  code_map: true                  # Run flo-codemap (structural code index)
+  code_map: true                  # Run flo-codemap (code index)
+  tests: true                     # Run flo-testmap (which tests cover which files)
+  patterns: true                  # Index shared helpers and files that change together
 
 # Auto-meditate — distill durable session lessons into the learnings namespace
 auto_meditate:

@@ -1,6 +1,6 @@
 ---
 name: flo-simplify
-description: Review changed code for reuse, quality, and efficiency (plus correctness bugs on larger diffs), then fix any issues found. Sizes review effort to the diff — trivial edits get a self-review, substantial edits get parallel agents. Renamed from /simplify to avoid collision with Claude Code's built-in simplify skill.
+description: Review changed code for reuse, quality, and efficiency (plus correctness bugs on larger diffs), then fix any issues found. Sizes review effort to the diff — trivial edits launch no agent, most diffs get one, cross-cutting changes get four in parallel. Renamed from /simplify to avoid collision with Claude Code's built-in simplify skill.
 ---
 
 # /flo-simplify — Adaptive Code Review

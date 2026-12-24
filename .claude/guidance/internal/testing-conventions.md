@@ -142,7 +142,7 @@ See `shipped/moflo-cross-platform.md` for the full universal rule.
 
 **Hash embeddings are banned** (`project_embeddings_hard_require`). All test fixtures that use vector search must use the real `fastembed`/`onnxruntime-node` runtime. Hash fallbacks made test results meaningless because semantic similarity collapsed to keyword match. The `tests/guards/hash-fallback-guard.test.ts` enforces this — never disable it.
 
-First-run downloads the ~25 MB ONNX model from GCS; subsequent runs hit the cache. The cache-cold path is in `isolationTests` for that reason.
+First-run downloads the ~25 MB ONNX model from Hugging Face; subsequent runs hit the cache. The cache-cold path is in `isolationTests` for that reason.
 
 ---
 

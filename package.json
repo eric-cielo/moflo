@@ -72,7 +72,7 @@
     "lru-cache": "^11.6.6",
     "onnxruntime-node": "^1.27.0",
     "semver": "^7.8.6",
-    "tar": "^8.1.12",
+    "tar": "^8.2.0",
     "valibot": "^1.6.0"
   },
   "peerDependencies": {
@@ -102,11 +102,11 @@
     "oxlint": "^1.99.0",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
-    "vite": "^8.4.5",
+    "vite": "^8.4.6",
     "vitest": "^5.1.2"
   },
   "engines": {
-    "node": ">=22.0.0"
+    "node": ">=22.13.0"
   },
   "repository": {
     "type": "git",
