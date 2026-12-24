@@ -17,8 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`flo github ci` writes workflows that use Node 22** instead of 20. Workflows you already have are not changed.
 - **The Docker sandbox image runs Node 22** instead of 20. Run `docker pull ghcr.io/eric-cielo/moflo-sandbox:latest`
   to replace a copy you already have.
+- **Sandboxed steps use the embedding model built into that image.** moflo treated it as an unfinished download and
+  fetched it again, which failed in steps without network access.
 - **The README and guidance describe the current version**: background jobs use your own model, what the
   `patterns` namespace holds, and which hooks run. The guidance no longer names a command that does not exist.
+- **`tar` is updated to 8.2.** moflo uses it to unpack the backup copy of the embedding model.
 
 ### Fixed — moflo no longer picks the model for you
 

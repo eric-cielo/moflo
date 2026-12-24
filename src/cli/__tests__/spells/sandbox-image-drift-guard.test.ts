@@ -22,6 +22,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { COMPLETION_SENTINEL, HF_SOURCES } from '../../embeddings/fastembed-inline/model-loader.js';
 import { RECOMMENDED_DOCKER_IMAGE } from '../../spells/core/platform-sandbox.js';
 import { findRepoRoot } from '../_helpers/repo-walk.js';
 
@@ -57,5 +58,18 @@ describe('sandbox image name drift guard (#579)', () => {
 
   it('RECOMMENDED_DOCKER_IMAGE has the canonical base', () => {
     expect(stripTag(RECOMMENDED_DOCKER_IMAGE)).toBe(EXPECTED_IMAGE_BASE);
+  });
+});
+
+describe('sandbox image baked model', () => {
+  it('matches what the model loader downloads and accepts as complete', () => {
+    const dockerfile = readFileSync(join(REPO_ROOT, 'docker/sandbox/Dockerfile'), 'utf-8');
+    const [model, source] = Object.entries(HF_SOURCES)[0];
+    expect(dockerfile).toContain(`$FASTEMBED_CACHE/${model}"`);
+    expect(dockerfile).toContain(`huggingface.co/${source.repo}/resolve/${source.revision}/$file`);
+    expect(dockerfile).toContain(`for file in ${source.files.join(' ')}; do`);
+    expect(dockerfile).toContain(`${source.sha256['model.onnx']}  $model_dir/model.onnx`);
+    expect(dockerfile).toContain(`model_max_length: ${source.tokenizerConfig!.model_max_length} }`);
+    expect(dockerfile).toContain(`touch "$model_dir/${COMPLETION_SENTINEL}"`);
   });
 });
